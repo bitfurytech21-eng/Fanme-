@@ -24,7 +24,7 @@ export async function POST(req: Request) {
       {
         code: 'INFERENCE_NOT_CONFIGURED',
         error:
-          'PersonaLive GPU inference service is not configured. Connect PERSONALIVE_API_URL in environment secrets to run portrait animation.',
+          'PersonaLive inference service is not configured. Connect PERSONALIVE_API_URL in environment secrets to run portrait animation.',
       },
       { status: 503 }
     );
