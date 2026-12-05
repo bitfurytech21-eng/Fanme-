@@ -48,17 +48,25 @@ jobs:
 
           config = yaml.safe_load(Path("render.yaml").read_text())
           services = config.get("services", [])
-          assert len(services) == 1, "Expected exactly one Render service"
-          service = services[0]
+          assert len(services) == 2, "Expected the Redis datastore and inference web service"
+          redis = next(item for item in services if item["name"] == "fanme-redis")
+          service = next(item for item in services if item["name"] == "fanme-liveportrait")
+          assert redis["type"] == "keyvalue"
+          assert redis["plan"] == "1g"
+          assert redis["ipAllowList"] == [], "Redis must be private to Render services"
+          assert redis["maxmemoryPolicy"] == "noeviction"
+          assert redis["persistenceMode"] == "journal-snapshot"
           assert service["type"] == "web"
           assert service["runtime"] == "docker"
           assert service["plan"] == "2c-8g"
+          assert service["autoDeployTrigger"] == "checksPass"
           assert service["healthCheckPath"] == "/health"
           assert service["disk"]["mountPath"] == "/workspace"
           assert service["dockerfilePath"] == "./backend/Dockerfile.render"
           assert service["dockerContext"] == "./backend"
           env = {item["key"]: item for item in service["envVars"]}
-          for key in ("REDIS_URL", "PERSONALIVE_API_KEY"):
-              assert env[key].get("sync") is False, f"{key} must be supplied as a secret"
+          assert env["REDIS_URL"]["fromService"]["name"] == "fanme-redis"
+          assert env["REDIS_URL"]["fromService"]["property"] == "connectionString"
+          assert env["PERSONALIVE_API_KEY"].get("sync") is False
           print("Render Blueprint structure is valid.")
           PY
