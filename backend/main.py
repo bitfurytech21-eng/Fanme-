@@ -4,7 +4,7 @@ import secrets
 from io import BytesIO
 from pathlib import Path
 
-from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile, WebSocket
 from fastapi.responses import FileResponse
 from PIL import Image, UnidentifiedImageError
 from pydantic import BaseModel
@@ -212,5 +212,5 @@ def manage_live_session():
 
 
 @app.websocket("/ws/live/{session_id}/{project_id}")
-async def live_stream_socket(websocket):
+async def live_stream_socket(websocket: WebSocket, session_id: str, project_id: str):
     await websocket.close(code=1003, reason="Live streaming is not implemented. Use offline animation jobs.")
