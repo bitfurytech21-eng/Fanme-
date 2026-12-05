@@ -21,6 +21,9 @@ class OfflineInferenceWorkerTests(unittest.TestCase):
         self.driving = self.root / "motion.mp4"
         self.driving.write_bytes(b"video")
         self.output = self.root / "outputs"
+        self.output_patch = patch.object(worker, "OUTPUT_DIR", self.output)
+        self.output_patch.start()
+        self.addCleanup(self.output_patch.stop)
 
         self.env = patch.dict(os.environ, {
             "LIVEPORTRAIT_SOURCE_DIR": str(self.source),
