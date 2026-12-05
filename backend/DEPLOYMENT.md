@@ -1,20 +1,20 @@
 # Fanme LivePortrait deployment on Render (CPU)
 
-This is an experimental CPU-only deployment. Render runs this service without an NVIDIA GPU. Upstream LivePortrait describes its `flag_force_cpu` option as work in progress, so CPU inference must be validated with a real test portrait and driving video before production use. Expect substantially slower generation than a suitable GPU.
+This is an experimental CPU-only deployment. Render runs this service without an NVIDIA GPU. Upstream LivePortrait explicitly marks its `flag_force_cpu` option as work in progress, so CPU inference must pass a real end-to-end portrait/video test before production use. Expect substantially slower generation than a suitable GPU.
 
 ## Architecture
 
-The Render web service runs the FastAPI API and RQ worker in one container so uploaded inputs, generated outputs, and the worker share the same persistent disk. Redis is external (for example, Upstash). This single-service layout is intentional: the current queue passes local filesystem paths to the worker, so splitting API and worker into separate Render services would require shared object storage or a redesigned job payload.
+The Render Blueprint provisions a private Render Key Value Redis instance and one web service. The web service runs the FastAPI API and RQ worker in one container so uploaded inputs, generated outputs, and the worker share the same persistent disk. Redis is private to the Render workspace and its internal connection URL is injected automatically. This single-service layout is intentional: the current queue passes local filesystem paths to the worker, so splitting API and worker into separate Render services would require shared object storage or a redesigned job payload.
 
 ## Deploy with the Blueprint
 
 1. Push the repository to GitHub.
 2. In Render, choose **New + → Blueprint** and connect `bitfurytech21-eng/Fanme-`.
 3. Select the `main` branch and let Render read the root `render.yaml`.
-4. Choose a paid instance plan with enough memory for CPU inference. Start with at least 4 GB RAM; 8 GB or more is preferable if available. Check Render's current plan pricing before creating the service.
-5. Create a Redis database with TLS support (for example, Upstash) and copy its private Redis URL. Do not put credentials in Git.
-6. When prompted for Blueprint environment values, enter `REDIS_URL` and a long random `PERSONALIVE_API_KEY`. Keep the API key private.
-7. Create the service. It builds from `backend/Dockerfile.render`, exposes port 8000, and mounts a persistent disk at `/workspace`.
+4. The Blueprint selects the 2 CPU / 8 GB RAM web-service plan (`2c-8g`) and a 1 GB private Key Value Redis plan (`1g`). Confirm the current prices for both services and the 50 GB persistent disk before approving.
+5. The Blueprint also creates `fanme-redis` in the same Render region and injects its private internal connection URL as `REDIS_URL`. No separate Redis provider is needed.
+6. When prompted for Blueprint environment values, enter a long random `PERSONALIVE_API_KEY`. Keep the API key private.
+7. Approve the Blueprint. Render builds from `backend/Dockerfile.render`, exposes the web service, and mounts a persistent disk at `/workspace`.
 
 ## Install model weights
 
@@ -25,7 +25,7 @@ git lfs install
 git clone https://huggingface.co/KwaiVGI/LivePortrait /workspace/pretrained_weights
 ```
 
-If the directory already exists, do not clone over it. Check that the following files exist:
+If the directory already exists, do not clone over it. The Render disk is persistent and is attached only to this service. Check that the following files exist:
 
 - `/workspace/pretrained_weights/insightface/models/buffalo_l/2d106det.onnx`
 - `/workspace/pretrained_weights/liveportrait/base_models/appearance_feature_extractor.pth`
