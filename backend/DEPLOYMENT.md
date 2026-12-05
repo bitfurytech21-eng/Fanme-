@@ -31,6 +31,8 @@ All services use the Oregon region so the app, worker, and Redis can communicate
    - `https://fanme-liveportrait.onrender.com`
    If Render assigns different hostnames, correct these two values in the `fanme-web` service's Environment page after creation.
 8. Approve the Blueprint. Render builds and deploys the web app, inference service, and Redis datastore.
+9. In Firebase Authentication settings for the configured Firebase project, add the actual `fanme-web` Render hostname to **Authorized domains**. Also confirm the Google sign-in provider is enabled and its OAuth configuration allows the deployed domain.
+10. Deploy the repository's Firestore rules to the configured Firebase project/database after reviewing them: install Firebase CLI, authenticate with an account that has access to the project, then run `firebase deploy --only firestore:rules` from the repository root. The repo now includes `firebase.json` and `.firebaserc` for this configured Firestore database.
 
 The web service uses Node 22 (from `.node-version`) and Next.js standalone output. Its Render build command installs npm dependencies, builds the app, and copies static assets into the standalone directory. The start command runs `node .next/standalone/server.js`.
 
