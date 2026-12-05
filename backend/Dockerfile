@@ -4,6 +4,8 @@ ENV DEBIAN_FRONTEND=noninteractive
 ENV PYTHONUNBUFFERED=1
 ENV LIVEPORTRAIT_SOURCE_DIR=/opt/LivePortrait
 ENV LIVEPORTRAIT_WEIGHTS_DIR=/opt/LivePortrait/pretrained_weights
+ENV LIVEPORTRAIT_INPUT_DIR=/workspace/data/inputs
+ENV LIVEPORTRAIT_OUTPUT_DIR=/workspace/data/outputs
 WORKDIR /app
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -22,6 +24,8 @@ COPY requirements.txt .
 RUN python3 -m pip install --no-cache-dir -r requirements.txt
 
 COPY . .
+RUN chmod +x /app/start.sh
+
 EXPOSE 8000
-VOLUME ["/opt/LivePortrait/pretrained_weights"]
-CMD ["python3", "-m", "uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]
+VOLUME ["/workspace"]
+CMD ["/app/start.sh"]
