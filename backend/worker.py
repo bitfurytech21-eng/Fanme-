@@ -60,6 +60,9 @@ def run_offline_animation_job(
         "-d", str(driving),
         "-o", str(job_output_dir),
     ]
+    if os.getenv("LIVEPORTRAIT_DEVICE", "cuda").strip().lower() == "cpu":
+        # The upstream CPU execution option is documented as work in progress.
+        command.append("--flag_force_cpu")
 
     if job is not None:
         job.meta["progress"] = 20
