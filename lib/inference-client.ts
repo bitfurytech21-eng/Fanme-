@@ -29,10 +29,10 @@ export async function queryPersonaLiveStatus(): Promise<InferenceServiceStatus> 
     return {
       configured: false,
       reachable: false,
-      engine: 'LivePortrait (KwaiVGI)',
+      engine: 'LivePortrait (KlingAIResearch)',
       gpuAvailable: false,
       liveStreamingSupported: false,
-      message: 'GPU inference service is not configured. Set PERSONALIVE_API_URL to connect the CUDA LivePortrait worker.',
+      message: 'LivePortrait inference service is not configured. Set PERSONALIVE_API_URL to connect the LivePortrait worker.',
     };
   }
 
@@ -46,23 +46,32 @@ export async function queryPersonaLiveStatus(): Promise<InferenceServiceStatus> 
     clearTimeout(timeout);
     const latencyMs = Date.now() - startedAt;
     if (!response.ok) {
-      return { configured: true, reachable: false, engine: 'LivePortrait (KwaiVGI)', gpuAvailable: false, liveStreamingSupported: false, latencyMs, message: `LivePortrait worker responded with HTTP ${response.status}.` };
+      return { configured: true, reachable: false, engine: 'LivePortrait (KlingAIResearch)', gpuAvailable: false, liveStreamingSupported: false, latencyMs, message: `LivePortrait worker responded with HTTP ${response.status}.` };
     }
-    const payload = await response.json() as { gpu_available?: boolean; gpu_name?: string; vram_total_gb?: number; live_streaming_supported?: boolean; weights_loaded?: boolean };
+    const payload = await response.json() as {
+      ready?: boolean;
+      device?: string;
+      gpu_available?: boolean;
+      gpu_name?: string;
+      vram_total_gb?: number;
+      live_streaming_supported?: boolean;
+      weights_loaded?: boolean;
+    };
+    const device = payload.device || (payload.gpu_available ? 'cuda' : 'cpu');
     return {
       configured: true,
       reachable: true,
-      engine: 'LivePortrait (KwaiVGI)',
+      engine: 'LivePortrait (KlingAIResearch)',
       gpuAvailable: Boolean(payload.gpu_available),
       gpuName: payload.gpu_name,
       vramTotalGb: payload.vram_total_gb,
       liveStreamingSupported: Boolean(payload.live_streaming_supported),
       latencyMs,
-      message: payload.live_streaming_supported
-        ? `Connected to LivePortrait CUDA worker (${payload.gpu_name || 'CUDA'}).`
-        : 'Connected to LivePortrait worker, but CUDA or pretrained weights are unavailable.',
+      message: payload.ready
+        ? `Connected to LivePortrait (${device.toUpperCase()} inference).`
+        : 'LivePortrait service is online, but pretrained model files or inference runtime are not ready.',
     };
   } catch (error) {
-    return { configured: true, reachable: false, engine: 'LivePortrait (KwaiVGI)', gpuAvailable: false, liveStreamingSupported: false, message: error instanceof Error ? `Unable to reach LivePortrait worker: ${error.message}` : 'Unable to reach LivePortrait worker.' };
+    return { configured: true, reachable: false, engine: 'LivePortrait (KlingAIResearch)', gpuAvailable: false, liveStreamingSupported: false, message: error instanceof Error ? `Unable to reach LivePortrait worker: ${error.message}` : 'Unable to reach LivePortrait worker.' };
   }
 }
