@@ -12,7 +12,7 @@ from pydantic import BaseModel
 from liveportrait import LivePortraitEngine
 from worker import INPUT_DIR, OUTPUT_DIR, get_redis_queue, run_offline_animation_job
 
-app = FastAPI(title="LivePortrait CUDA Inference Worker", version="1.1.0")
+app = FastAPI(title="Fanme LivePortrait Inference Service", version="1.2.0")
 engine = LivePortraitEngine()
 
 API_KEY = os.getenv("PERSONALIVE_API_KEY", "").strip()
@@ -128,7 +128,7 @@ async def enqueue_animation(
 
     status = engine.health()
     if not status.get("ready", False):
-        raise HTTPException(status_code=503, detail="LivePortrait worker is not ready. Check /health for missing runtime, CUDA, or model files.")
+        raise HTTPException(status_code=503, detail="LivePortrait worker is not ready. Check /health for missing runtime, compute provider, or model files.")
 
     job_id = f"job_{secrets.token_hex(8)}"
     INPUT_DIR.mkdir(parents=True, exist_ok=True)
