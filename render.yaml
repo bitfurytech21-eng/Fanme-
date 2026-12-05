@@ -1,8 +1,17 @@
 services:
+  - type: keyvalue
+    name: fanme-redis
+    region: oregon
+    plan: 1g
+    ipAllowList: []
+    maxmemoryPolicy: noeviction
+    persistenceMode: journal-snapshot
+
   - type: web
     name: fanme-liveportrait
     runtime: docker
     plan: 2c-8g
+    region: oregon
     autoDeployTrigger: checksPass
     dockerfilePath: ./backend/Dockerfile.render
     dockerContext: ./backend
@@ -13,7 +22,10 @@ services:
       sizeGB: 50
     envVars:
       - key: REDIS_URL
-        sync: false
+        fromService:
+          type: keyvalue
+          name: fanme-redis
+          property: connectionString
       - key: PERSONALIVE_API_KEY
         sync: false
       - key: LIVEPORTRAIT_DEVICE
