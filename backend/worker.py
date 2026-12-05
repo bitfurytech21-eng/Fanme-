@@ -144,5 +144,29 @@ def cleanup_expired_artifacts() -> int:
 
 
 if __name__ == "__main__":
-    worker = Worker(["liveportrait_jobs"], connection=Redis.from_url(REDIS_URL))
+    connection = Redis.from_url(
+        REDIS_URL,
+        socket_connect_timeout=5,
+        socket_timeout=5,
+        health_check_interval=30,
+    )
+    max_attempts = int(os.getenv("REDIS_STARTUP_ATTEMPTS", "24"))
+    retry_seconds = float(os.getenv("REDIS_STARTUP_RETRY_SECONDS", "5"))
+    for attempt in range(1, max_attempts + 1):
+        try:
+            connection.ping()
+            break
+        except Exception as exc:
+            if attempt >= max_attempts:
+                raise RuntimeError(
+                    f"Redis did not become available after {max_attempts} attempts."
+                ) from exc
+            print(
+                f"Redis is not ready (attempt {attempt}/{max_attempts}); "
+                f"retrying in {retry_seconds:g} seconds.",
+                flush=True,
+            )
+            time.sleep(retry_seconds)
+
+    worker = Worker(["liveportrait_jobs"], connection=connection)
     worker.work()
