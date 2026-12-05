@@ -51,7 +51,24 @@ class LivePortraitEngine:
                 torch_error = str(exc)
 
         cli_available = inference_script.is_file()
-        runtime_ready = cli_available and not missing_models and torch_available and cuda_available
+        onnxruntime_available = importlib.util.find_spec("onnxruntime") is not None
+        onnx_cuda_provider_available = False
+        onnx_error = None
+        if onnxruntime_available:
+            try:
+                import onnxruntime
+                onnx_cuda_provider_available = "CUDAExecutionProvider" in onnxruntime.get_available_providers()
+            except Exception as exc:
+                onnx_error = str(exc)
+
+        runtime_ready = (
+            cli_available
+            and not missing_models
+            and torch_available
+            and cuda_available
+            and onnxruntime_available
+            and onnx_cuda_provider_available
+        )
         return {
             "status": "ok" if runtime_ready else "degraded",
             "engine": "LivePortrait",
@@ -66,6 +83,9 @@ class LivePortraitEngine:
             "gpu_name": gpu_name,
             "vram_total_gb": vram_total_gb,
             "torch_error": torch_error,
+            "onnxruntime_available": onnxruntime_available,
+            "onnx_cuda_provider_available": onnx_cuda_provider_available,
+            "onnx_error": onnx_error,
             "live_streaming_supported": False,
             "supported_mode": "offline_image_to_video",
         }
