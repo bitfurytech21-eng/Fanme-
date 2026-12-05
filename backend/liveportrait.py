@@ -1,127 +1,71 @@
+import importlib.util
 import os
-import subprocess
-import sys
 from pathlib import Path
-
-import torch
 
 
 class LivePortraitEngine:
-    """CUDA-only LivePortrait adapter for the existing FastAPI worker contract."""
+    """Readiness checker for the official LivePortrait offline inference CLI."""
+
+    REQUIRED_MODEL_FILES = (
+        "insightface/models/buffalo_l/2d106det.onnx",
+        "insightface/models/buffalo_l/det_10g.onnx",
+        "liveportrait/base_models/appearance_feature_extractor.pth",
+        "liveportrait/base_models/motion_extractor.pth",
+        "liveportrait/base_models/spade_generator.pth",
+        "liveportrait/base_models/warping_module.pth",
+        "liveportrait/landmark.onnx",
+        "liveportrait/retargeting_models/stitching_retargeting_module.pth",
+    )
 
     def __init__(self) -> None:
-        self.weights_dir = Path(os.getenv("LIVEPORTRAIT_WEIGHTS_DIR", "./pretrained_weights")).resolve()
         self.source_dir = Path(os.getenv("LIVEPORTRAIT_SOURCE_DIR", "/opt/LivePortrait")).resolve()
-        self.device = "cuda"
-        self.weights_loaded = False
-        self._pipeline = None
-        self._fused_latents: dict[str, dict] = {}
-        self._load_weights_if_present()
+        self.weights_dir = Path(os.getenv("LIVEPORTRAIT_WEIGHTS_DIR", str(self.source_dir / "pretrained_weights"))).resolve()
 
-    def _load_weights_if_present(self) -> None:
-        if not torch.cuda.is_available():
-            return
-
-        required = (
-            self.weights_dir / "liveportrait",
-        )
-        if not all(path.exists() for path in required):
-            return
-
-        if not self.source_dir.exists():
-            source_url = os.getenv(
-                "LIVEPORTRAIT_SOURCE_URL",
-                "https://github.com/KwaiVGI/LivePortrait.git",
-            )
-            try:
-                subprocess.run(
-                    ["git", "clone", "--depth", "1", source_url, str(self.source_dir)],
-                    check=True,
-                    timeout=300,
-                )
-            except (subprocess.SubprocessError, FileNotFoundError):
-                return
-
-        sys.path.insert(0, str(self.source_dir))
-        try:
-            # LivePortrait v1 is imported through its official inference wrapper.
-            from src.live_portrait_pipeline import LivePortraitPipeline  # type: ignore
-
-            self._pipeline = LivePortraitPipeline(
-                source=self.source_dir,
-                weights=self.weights_dir,
-                device=self.device,
-            )
-            self.weights_loaded = True
-        except (ImportError, AttributeError, RuntimeError, FileNotFoundError):
-            self._pipeline = None
-            self.weights_loaded = False
+    @property
+    def weights_loaded(self) -> bool:
+        # Compatibility property: files are available on disk; the CLI loads
+        # the models in its own inference process for each queued job.
+        return all((self.weights_dir / item).is_file() for item in self.REQUIRED_MODEL_FILES)
 
     def health(self) -> dict:
-        gpu_available = torch.cuda.is_available()
+        inference_script = self.source_dir / "inference.py"
+        missing_models = [
+            item for item in self.REQUIRED_MODEL_FILES
+            if not (self.weights_dir / item).is_file()
+        ]
+        torch_available = importlib.util.find_spec("torch") is not None
+        cuda_available = False
         gpu_name = None
         vram_total_gb = None
-        if gpu_available:
-            props = torch.cuda.get_device_properties(0)
-            gpu_name = props.name
-            vram_total_gb = round(props.total_memory / (1024 ** 3), 2)
+        torch_error = None
 
+        if torch_available:
+            try:
+                import torch
+                cuda_available = torch.cuda.is_available()
+                if cuda_available:
+                    properties = torch.cuda.get_device_properties(0)
+                    gpu_name = properties.name
+                    vram_total_gb = round(properties.total_memory / (1024 ** 3), 2)
+            except Exception as exc:
+                torch_error = str(exc)
+
+        cli_available = inference_script.is_file()
+        runtime_ready = cli_available and not missing_models and torch_available and cuda_available
         return {
-            "status": "ok",
+            "status": "ok" if runtime_ready else "degraded",
             "engine": "LivePortrait",
-            "gpu_available": gpu_available,
+            "ready": runtime_ready,
+            "cli_available": cli_available,
+            "source_dir": str(self.source_dir),
+            "weights_dir": str(self.weights_dir),
+            "weights_loaded": not missing_models,
+            "missing_model_files": missing_models,
+            "torch_available": torch_available,
+            "gpu_available": cuda_available,
             "gpu_name": gpu_name,
             "vram_total_gb": vram_total_gb,
-            "device": self.device if gpu_available else "unavailable",
-            "weights_loaded": self.weights_loaded,
-            "live_streaming_supported": gpu_available and self.weights_loaded,
+            "torch_error": torch_error,
+            "live_streaming_supported": False,
+            "supported_mode": "offline_image_to_video",
         }
-
-    def fuse_reference(self, project_id: str, image_bytes: bytes) -> dict:
-        if not torch.cuda.is_available():
-            raise RuntimeError("CUDA GPU is required for LivePortrait reference fusion.")
-        if not self.weights_loaded or self._pipeline is None:
-            raise RuntimeError(
-                f"LivePortrait weights not found or invalid at {self.weights_dir}."
-            )
-
-        self._fused_latents[project_id] = {
-            "latent_key": f"latent_{project_id}",
-            "byte_len": len(image_bytes),
-            "device": self.device,
-        }
-        return {
-            "fused": True,
-            "latent_key": f"latent_{project_id}",
-            "device": self.device,
-            "engine": "LivePortrait",
-        }
-
-    def animate_frame(self, project_id: str, frame_bytes: bytes) -> bytes:
-        if not torch.cuda.is_available():
-            raise RuntimeError("CUDA GPU is required for LivePortrait streaming.")
-        if not self.weights_loaded or self._pipeline is None:
-            raise RuntimeError("LivePortrait weights are not loaded.")
-        if project_id not in self._fused_latents:
-            raise RuntimeError("Fuse the reference portrait before starting live streaming.")
-
-        from PIL import Image
-        import io
-
-        driving_image = Image.open(io.BytesIO(frame_bytes)).convert("RGB")
-        fused = self._fused_latents[project_id]
-
-        with torch.inference_mode():
-            result = self._pipeline.animate(
-                source_features=fused,
-                driving_image=driving_image,
-            )
-
-        output = io.BytesIO()
-        if isinstance(result, Image.Image):
-            result.save(output, format="JPEG", quality=82)
-        elif isinstance(result, bytes):
-            output.write(result)
-        else:
-            raise RuntimeError("LivePortrait returned an unsupported frame format.")
-        return output.getvalue()
