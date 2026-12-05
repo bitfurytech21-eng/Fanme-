@@ -20,11 +20,11 @@ class LivePortraitEngine:
     def __init__(self) -> None:
         self.source_dir = Path(os.getenv("LIVEPORTRAIT_SOURCE_DIR", "/opt/LivePortrait")).resolve()
         self.weights_dir = Path(os.getenv("LIVEPORTRAIT_WEIGHTS_DIR", str(self.source_dir / "pretrained_weights"))).resolve()
+        self.device = os.getenv("LIVEPORTRAIT_DEVICE", "cuda").strip().lower()
 
     @property
     def weights_loaded(self) -> bool:
-        # Compatibility property: files are available on disk; the CLI loads
-        # the models in its own inference process for each queued job.
+        # The CLI loads model files in its own inference process for each job.
         return all((self.weights_dir / item).is_file() for item in self.REQUIRED_MODEL_FILES)
 
     def health(self) -> dict:
@@ -52,27 +52,34 @@ class LivePortraitEngine:
 
         cli_available = inference_script.is_file()
         onnxruntime_available = importlib.util.find_spec("onnxruntime") is not None
-        onnx_cuda_provider_available = False
+        onnx_providers = []
         onnx_error = None
         if onnxruntime_available:
             try:
                 import onnxruntime
-                onnx_cuda_provider_available = "CUDAExecutionProvider" in onnxruntime.get_available_providers()
+                onnx_providers = onnxruntime.get_available_providers()
             except Exception as exc:
                 onnx_error = str(exc)
 
+        cpu_mode = self.device == "cpu"
+        onnx_cpu_provider_available = "CPUExecutionProvider" in onnx_providers
+        onnx_cuda_provider_available = "CUDAExecutionProvider" in onnx_providers
+        compute_ready = (
+            (cpu_mode and onnx_cpu_provider_available)
+            or (not cpu_mode and cuda_available and onnx_cuda_provider_available)
+        )
         runtime_ready = (
             cli_available
             and not missing_models
             and torch_available
-            and cuda_available
             and onnxruntime_available
-            and onnx_cuda_provider_available
+            and compute_ready
         )
         return {
             "status": "ok" if runtime_ready else "degraded",
             "engine": "LivePortrait",
             "ready": runtime_ready,
+            "device": "cpu" if cpu_mode else "cuda",
             "cli_available": cli_available,
             "source_dir": str(self.source_dir),
             "weights_dir": str(self.weights_dir),
@@ -84,8 +91,11 @@ class LivePortraitEngine:
             "vram_total_gb": vram_total_gb,
             "torch_error": torch_error,
             "onnxruntime_available": onnxruntime_available,
+            "onnx_cpu_provider_available": onnx_cpu_provider_available,
             "onnx_cuda_provider_available": onnx_cuda_provider_available,
+            "onnx_providers": onnx_providers,
             "onnx_error": onnx_error,
             "live_streaming_supported": False,
             "supported_mode": "offline_image_to_video",
+            "cpu_inference_note": "CPU mode is experimental in upstream LivePortrait and may be substantially slower than GPU inference." if cpu_mode else None,
         }
