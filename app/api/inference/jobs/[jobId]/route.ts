@@ -18,7 +18,7 @@ export async function GET(
     return NextResponse.json(
       {
         code: 'INFERENCE_NOT_CONFIGURED',
-        error: 'PersonaLive GPU inference service is not configured.',
+        error: 'PersonaLive inference service is not configured.',
       },
       { status: 503 }
     );
@@ -98,7 +98,7 @@ export async function POST(
     return NextResponse.json(
       {
         code: 'INFERENCE_NOT_CONFIGURED',
-        error: 'PersonaLive GPU inference service is not configured.',
+        error: 'PersonaLive inference service is not configured.',
       },
       { status: 503 }
     );
