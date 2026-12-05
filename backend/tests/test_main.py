@@ -28,5 +28,41 @@ class WorkerAuthenticationTests(unittest.TestCase):
             self.assertIsNone(main.verify_worker_auth("Bearer expected-secret"))
 
 
+
+class JobOwnershipTests(unittest.TestCase):
+    def test_status_includes_job_owner_for_frontend_authorization(self):
+        from unittest.mock import Mock
+
+        job = Mock()
+        job.args = ("job_test1234", "proj_test", "user_owner")
+        job.get_status.return_value = "queued"
+        job.meta = {}
+        job.exc_info = None
+        job.result = None
+
+        with patch.object(main, "get_redis_queue") as queue_factory:
+            queue_factory.return_value.fetch_job.return_value = job
+            response = main.get_job_status("job_test1234")
+
+        self.assertEqual(response["user_id"], "user_owner")
+
+    def test_other_user_cannot_cancel_job(self):
+        from unittest.mock import Mock
+
+        job = Mock()
+        job.args = ("job_test1234", "proj_test", "user_owner")
+        job.get_status.return_value = "queued"
+
+        with patch.object(main, "get_redis_queue") as queue_factory:
+            queue_factory.return_value.fetch_job.return_value = job
+            with self.assertRaises(main.HTTPException) as raised:
+                main.control_job(
+                    "job_test1234",
+                    main.JobControlRequest(action="cancel", user_id="user_attacker"),
+                )
+
+        self.assertEqual(raised.exception.status_code, 404)
+        job.cancel.assert_not_called()
+
 if __name__ == "__main__":
     unittest.main()
