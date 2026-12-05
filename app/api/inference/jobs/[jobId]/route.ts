@@ -37,6 +37,7 @@ export async function GET(
       progress?: number;
       error?: string;
       output_url?: string;
+      user_id?: string;
       output_asset?: {
         assetId: string;
         storageKey: string;
@@ -45,6 +46,11 @@ export async function GET(
         sizeBytes: number;
       };
     };
+
+    // Never expose another user's job metadata or output, even if a job ID is guessed.
+    if (workerRes.ok && data.user_id !== user.uid) {
+      return NextResponse.json({ error: "Job not found." }, { status: 404 });
+    }
 
     // If worker completed and provides an output download path, pull bytes into private user vault
     const url = new URL(req.url);
