@@ -2,11 +2,6 @@ name: Build and publish LivePortrait GPU image
 
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - "backend/**"
-      - ".github/workflows/liveportrait-image.yml"
 
 permissions:
   contents: read
