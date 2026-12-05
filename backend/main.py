@@ -191,16 +191,18 @@ def control_job(job_id: str, req: JobControlRequest):
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
     if req.action == "cancel":
+        if job.get_status() not in {"queued", "deferred", "scheduled"}:
+            raise HTTPException(
+                status_code=409,
+                detail="Only jobs that have not started can be canceled through this endpoint.",
+            )
         job.cancel()
         return {"job_id": safe_job_id, "status": "canceled"}
-    if req.action == "pause":
-        job.meta["paused"] = True
-        job.save_meta()
-        return {"job_id": safe_job_id, "status": "paused"}
-    if req.action == "resume":
-        job.meta["paused"] = False
-        job.save_meta()
-        return {"job_id": safe_job_id, "status": job.get_status()}
+    if req.action in {"pause", "resume"}:
+        raise HTTPException(
+            status_code=501,
+            detail="Pause and resume are not supported by the current offline LivePortrait worker.",
+        )
     raise HTTPException(status_code=400, detail="Unsupported job control action.")
 
 
