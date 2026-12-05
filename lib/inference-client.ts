@@ -2,11 +2,7 @@ import type { InferenceServiceStatus } from './types';
 
 function isBlockedMetadataHost(hostname: string): boolean {
   const lower = hostname.toLowerCase();
-  return (
-    lower === '169.254.169.254' ||
-    lower === 'metadata.google.internal' ||
-    lower.endsWith('.internal')
-  );
+  return lower === '169.254.169.254' || lower === 'metadata.google.internal' || lower.endsWith('.internal');
 }
 
 export function getPersonaLiveBaseUrl(): string | null {
@@ -14,24 +10,16 @@ export function getPersonaLiveBaseUrl(): string | null {
   if (!raw) return null;
   try {
     const parsed = new URL(raw);
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-      return null;
-    }
-    if (isBlockedMetadataHost(parsed.hostname)) {
-      return null;
-    }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    if (isBlockedMetadataHost(parsed.hostname)) return null;
     return parsed.origin + parsed.pathname.replace(/\/+$/, '');
-  } catch {
-    return null;
-  }
+  } catch { return null; }
 }
 
 export function getPersonaLiveHeaders(): Record<string, string> {
   const headers: Record<string, string> = {};
   const apiKey = process.env.PERSONALIVE_API_KEY?.trim();
-  if (apiKey) {
-    headers['Authorization'] = `Bearer ${apiKey}`;
-  }
+  if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
   return headers;
 }
 
@@ -41,11 +29,10 @@ export async function queryPersonaLiveStatus(): Promise<InferenceServiceStatus> 
     return {
       configured: false,
       reachable: false,
-      engine: 'PersonaLive (GVCLab)',
+      engine: 'LivePortrait (KwaiVGI)',
       gpuAvailable: false,
       liveStreamingSupported: false,
-      message:
-        'GPU inference service is not configured. Set PERSONALIVE_API_URL in environment secrets to connect your Python FastAPI PersonaLive PyTorch worker.',
+      message: 'GPU inference service is not configured. Set PERSONALIVE_API_URL to connect the CUDA LivePortrait worker.',
     };
   }
 
@@ -54,57 +41,28 @@ export async function queryPersonaLiveStatus(): Promise<InferenceServiceStatus> 
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 4500);
     const response = await fetch(`${baseUrl}/health`, {
-      headers: getPersonaLiveHeaders(),
-      signal: controller.signal,
-      cache: 'no-store',
+      headers: getPersonaLiveHeaders(), signal: controller.signal, cache: 'no-store',
     });
     clearTimeout(timeout);
     const latencyMs = Date.now() - startedAt;
-
     if (!response.ok) {
-      return {
-        configured: true,
-        reachable: false,
-        engine: 'PersonaLive (GVCLab)',
-        gpuAvailable: false,
-        liveStreamingSupported: false,
-        latencyMs,
-        message: `PersonaLive worker responded with HTTP ${response.status}.`,
-      };
+      return { configured: true, reachable: false, engine: 'LivePortrait (KwaiVGI)', gpuAvailable: false, liveStreamingSupported: false, latencyMs, message: `LivePortrait worker responded with HTTP ${response.status}.` };
     }
-
-    const payload = (await response.json()) as {
-      gpu_available?: boolean;
-      gpu_name?: string;
-      vram_total_gb?: number;
-      live_streaming_supported?: boolean;
-      weights_loaded?: boolean;
-    };
-
+    const payload = await response.json() as { gpu_available?: boolean; gpu_name?: string; vram_total_gb?: number; live_streaming_supported?: boolean; weights_loaded?: boolean };
     return {
       configured: true,
       reachable: true,
-      engine: 'PersonaLive (GVCLab)',
+      engine: 'LivePortrait (KwaiVGI)',
       gpuAvailable: Boolean(payload.gpu_available),
       gpuName: payload.gpu_name,
       vramTotalGb: payload.vram_total_gb,
       liveStreamingSupported: Boolean(payload.live_streaming_supported),
       latencyMs,
-      message: payload.gpu_available
-        ? `Connected to PersonaLive GPU worker (${payload.gpu_name || 'CUDA'}).`
-        : 'Connected to PersonaLive worker, but CUDA GPU acceleration is unavailable.',
+      message: payload.live_streaming_supported
+        ? `Connected to LivePortrait CUDA worker (${payload.gpu_name || 'CUDA'}).`
+        : 'Connected to LivePortrait worker, but CUDA or pretrained weights are unavailable.',
     };
   } catch (error) {
-    return {
-      configured: true,
-      reachable: false,
-      engine: 'PersonaLive (GVCLab)',
-      gpuAvailable: false,
-      liveStreamingSupported: false,
-      message:
-        error instanceof Error
-          ? `Unable to reach PersonaLive worker: ${error.message}`
-          : 'Unable to reach PersonaLive worker.',
-    };
+    return { configured: true, reachable: false, engine: 'LivePortrait (KwaiVGI)', gpuAvailable: false, liveStreamingSupported: false, message: error instanceof Error ? `Unable to reach LivePortrait worker: ${error.message}` : 'Unable to reach LivePortrait worker.' };
   }
 }
