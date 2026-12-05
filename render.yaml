@@ -2,6 +2,7 @@ services:
   - type: web
     name: fanme-liveportrait
     runtime: docker
+    plan: 2c-8g
     dockerfilePath: ./backend/Dockerfile.render
     dockerContext: ./backend
     healthCheckPath: /health
