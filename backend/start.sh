@@ -3,7 +3,7 @@ set -u
 
 mkdir -p "${LIVEPORTRAIT_INPUT_DIR:-/workspace/data/inputs}" "${LIVEPORTRAIT_OUTPUT_DIR:-/workspace/data/outputs}"
 
-python3 -m uvicorn main:app --host 0.0.0.0 --port 8000 &
+python3 -m uvicorn main:app --host 0.0.0.0 --port "${PORT:-8000}" &
 API_PID=$!
 
 python3 worker.py &
