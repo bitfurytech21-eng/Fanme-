@@ -48,9 +48,12 @@ jobs:
 
           config = yaml.safe_load(Path("render.yaml").read_text())
           services = config.get("services", [])
-          assert len(services) == 2, "Expected the Redis datastore and inference web service"
+          assert len(services) == 3, "Expected Redis, inference API, and Fanme web app services"
           redis = next(item for item in services if item["name"] == "fanme-redis")
           service = next(item for item in services if item["name"] == "fanme-liveportrait")
+          web = next(item for item in services if item["name"] == "fanme-web")
+          groups = {group["name"]: group for group in config.get("envVarGroups", [])}
+          assert groups["fanme-shared-inference-secret"]["envVars"][0]["generateValue"] is True
           assert redis["type"] == "keyvalue"
           assert redis["plan"] == "1g"
           assert redis["ipAllowList"] == [], "Redis must be private to Render services"
@@ -67,6 +70,18 @@ jobs:
           env = {item["key"]: item for item in service["envVars"]}
           assert env["REDIS_URL"]["fromService"]["name"] == "fanme-redis"
           assert env["REDIS_URL"]["fromService"]["property"] == "connectionString"
-          assert env["PERSONALIVE_API_KEY"].get("sync") is False
+          assert any(item.get("fromGroup") == "fanme-shared-inference-secret" for item in service["envVars"])
+          assert web["type"] == "web"
+          assert web["runtime"] == "node"
+          assert web["plan"] == "1c-2g"
+          assert web["autoDeployTrigger"] == "checksPass"
+          assert web["disk"]["mountPath"] == "/var/data"
+          assert web["startCommand"] == "node .next/standalone/server.js"
+          web_env = {item["key"]: item for item in web["envVars"] if "key" in item}
+          assert web_env["MEDIA_STORAGE_DIR"]["value"] == "/var/data/personaflow-media"
+          assert web_env["APP_URL"].get("sync") is False
+          assert web_env["PERSONALIVE_API_URL"].get("sync") is False
+          assert any(item.get("fromGroup") == "fanme-shared-inference-secret" for item in web["envVars"])
+          assert Path(".node-version").read_text().strip() == "22"
           print("Render Blueprint structure is valid.")
           PY
