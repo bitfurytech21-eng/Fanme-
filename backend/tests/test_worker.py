@@ -64,6 +64,28 @@ class OfflineInferenceWorkerTests(unittest.TestCase):
         self.assertEqual(final_file.read_bytes(), b"generated video")
         self.assertEqual(result["status"], "finished")
 
+
+    def test_cpu_mode_adds_upstream_force_cpu_flag(self):
+        def fake_run(command, **kwargs):
+            output_dir = Path(command[command.index("-o") + 1])
+            (output_dir / "portrait--motion_concat.mp4").write_bytes(b"generated video")
+
+            class Result:
+                returncode = 0
+                stdout = ""
+                stderr = ""
+            return Result()
+
+        with patch.dict(os.environ, {"LIVEPORTRAIT_DEVICE": "cpu"}):
+            with patch("subprocess.run", side_effect=fake_run) as run:
+                worker.run_offline_animation_job(
+                    "job_cpu1234", "proj_test", "user_test", 24, "512x512", 1.0,
+                    str(self.reference), str(self.driving),
+                )
+
+        command = run.call_args.args[0]
+        self.assertIn("--flag_force_cpu", command)
+
     def test_fails_when_cli_does_not_create_an_mp4(self):
         class Result:
             returncode = 0
