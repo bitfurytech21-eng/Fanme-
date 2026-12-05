@@ -1,0 +1,30 @@
+services:
+  - type: web
+    name: fanme-liveportrait
+    runtime: docker
+    dockerfilePath: ./backend/Dockerfile.render
+    dockerContext: ./backend
+    healthCheckPath: /health
+    disk:
+      name: fanme-liveportrait-data
+      mountPath: /workspace
+      sizeGB: 50
+    envVars:
+      - key: REDIS_URL
+        sync: false
+      - key: PERSONALIVE_API_KEY
+        sync: false
+      - key: LIVEPORTRAIT_DEVICE
+        value: cpu
+      - key: LIVEPORTRAIT_SOURCE_DIR
+        value: /opt/LivePortrait
+      - key: LIVEPORTRAIT_WEIGHTS_DIR
+        value: /workspace/pretrained_weights
+      - key: LIVEPORTRAIT_INPUT_DIR
+        value: /workspace/data/inputs
+      - key: LIVEPORTRAIT_OUTPUT_DIR
+        value: /workspace/data/outputs
+      - key: LIVEPORTRAIT_RQ_JOB_TIMEOUT_SECONDS
+        value: "14400"
+      - key: LIVEPORTRAIT_JOB_TIMEOUT_SECONDS
+        value: "14400"
