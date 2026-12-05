@@ -3,6 +3,7 @@ services:
     name: fanme-liveportrait
     runtime: docker
     plan: 2c-8g
+    autoDeployTrigger: checksPass
     dockerfilePath: ./backend/Dockerfile.render
     dockerContext: ./backend
     healthCheckPath: /health
