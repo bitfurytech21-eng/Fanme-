@@ -171,7 +171,15 @@ def get_job_status(job_id: str):
     rq_status = job.get_status()
     progress = 100 if rq_status == "finished" else int(job.meta.get("progress", 0))
     error = str(job.exc_info).splitlines()[-1] if rq_status == "failed" and job.exc_info else None
-    return {"job_id": safe_job_id, "status": rq_status, "progress": progress, "error": error, "result": job.result}
+    owner_id = job.args[2] if len(job.args) > 2 else None
+    return {
+        "job_id": safe_job_id,
+        "user_id": owner_id,
+        "status": rq_status,
+        "progress": progress,
+        "error": error,
+        "result": job.result,
+    }
 
 
 @app.get("/v1/jobs/{job_id}/output", dependencies=[Depends(verify_worker_auth)])
@@ -189,6 +197,9 @@ def control_job(job_id: str, req: JobControlRequest):
     safe_job_id = validate_safe_id(job_id, "job ID")
     job = get_redis_queue().fetch_job(safe_job_id)
     if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    owner_id = job.args[2] if len(job.args) > 2 else None
+    if not owner_id or not secrets.compare_digest(str(owner_id), req.user_id):
         raise HTTPException(status_code=404, detail="Job not found")
     if req.action == "cancel":
         if job.get_status() not in {"queued", "deferred", "scheduled"}:
