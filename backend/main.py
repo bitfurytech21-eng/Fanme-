@@ -32,8 +32,9 @@ def validate_safe_id(value: str, label: str = "identifier") -> str:
 
 
 def verify_worker_auth(authorization: str = Header(default="")) -> None:
+    # Fail closed: a missing secret must never silently expose job endpoints.
     if not API_KEY:
-        return
+        raise HTTPException(status_code=503, detail="Worker API authentication is not configured.")
     if not authorization.startswith("Bearer "):
         raise HTTPException(status_code=401, detail="Missing worker Bearer token.")
     provided = authorization[len("Bearer "):].strip()
