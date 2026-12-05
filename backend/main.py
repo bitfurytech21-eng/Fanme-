@@ -2,14 +2,16 @@ import os
 import re
 import secrets
 from pathlib import Path
+
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
-from inference import PersonaLiveEngine
+
+from liveportrait import LivePortraitEngine
 from worker import INPUT_DIR, OUTPUT_DIR, get_redis_queue, run_offline_animation_job
 
-app = FastAPI(title="PersonaLive Inference Worker", version="1.0.0")
-engine = PersonaLiveEngine()
+app = FastAPI(title="LivePortrait CUDA Inference Worker", version="1.0.0")
+engine = LivePortraitEngine()
 
 API_KEY = os.getenv("PERSONALIVE_API_KEY", "").strip()
 SAFE_ID_PATTERN = re.compile(r"^[a-zA-Z0-9_-]{4,80}$")
@@ -26,7 +28,7 @@ def verify_worker_auth(authorization: str = Header(default="")) -> None:
         return
     if not authorization.startswith("Bearer "):
         raise HTTPException(status_code=401, detail="Missing worker Bearer token.")
-    provided = authorization[len("Bearer "):].strip()
+    provided = authorization[len("Bearer ") :].strip()
     if not secrets.compare_digest(provided, API_KEY):
         raise HTTPException(status_code=403, detail="Invalid worker API token.")
 
@@ -51,16 +53,12 @@ def health():
 
 
 @app.post("/v1/fuse-reference", dependencies=[Depends(verify_worker_auth)])
-async def fuse_reference(
-    project_id: str = Form(...),
-    user_id: str = Form(...),
-    reference_image: UploadFile = File(...),
-):
+async def fuse_reference(project_id: str = Form(...), user_id: str = Form(...), reference_image: UploadFile = File(...)):
     safe_project_id = validate_safe_id(project_id, "project ID")
     payload = await reference_image.read()
     try:
         result = engine.fuse_reference(project_id=safe_project_id, image_bytes=payload)
-        return {"project_id": safe_project_id, "user_id": user_id, **result}
+        return {"project_id": safe_project_id, "user_id": user_id, "engine": "LivePortrait", **result}
     except RuntimeError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
 
@@ -78,58 +76,33 @@ async def enqueue_animation(
     safe_project_id = validate_safe_id(project_id, "project ID")
     ref_bytes = await reference_image.read()
     drv_bytes = await driving_video.read()
-
     if not engine.weights_loaded:
-        raise HTTPException(
-            status_code=503,
-            detail="PersonaLive model weights are not installed on the inference worker.",
-        )
+        raise HTTPException(status_code=503, detail="LivePortrait model weights are not installed on the inference worker.")
 
     job_id = f"job_{secrets.token_hex(8)}"
     INPUT_DIR.mkdir(parents=True, exist_ok=True)
     ref_path = (INPUT_DIR / f"{job_id}_ref.bin").resolve()
     drv_path = (INPUT_DIR / f"{job_id}_drv.bin").resolve()
-    if not str(ref_path).startswith(str(INPUT_DIR.resolve())) or not str(drv_path).startswith(
-        str(INPUT_DIR.resolve())
-    ):
+    if not str(ref_path).startswith(str(INPUT_DIR.resolve())) or not str(drv_path).startswith(str(INPUT_DIR.resolve())):
         raise HTTPException(status_code=400, detail="Invalid job input path.")
-
     ref_path.write_bytes(ref_bytes)
     drv_path.write_bytes(drv_bytes)
 
     queue = get_redis_queue()
-    queue.enqueue(
-        run_offline_animation_job,
-        job_id,
-        safe_project_id,
-        user_id,
-        fps,
-        resolution,
-        motion_scale,
-        str(ref_path),
-        str(drv_path),
-        job_id=job_id,
-    )
-    return {"job_id": job_id, "status": "queued", "progress": 0}
+    queue.enqueue(run_offline_animation_job, job_id, safe_project_id, user_id, fps, resolution, motion_scale, str(ref_path), str(drv_path), job_id=job_id)
+    return {"job_id": job_id, "status": "queued", "progress": 0, "engine": "LivePortrait"}
 
 
 @app.get("/v1/jobs/{job_id}", dependencies=[Depends(verify_worker_auth)])
 def get_job_status(job_id: str):
     safe_job_id = validate_safe_id(job_id, "job ID")
-    queue = get_redis_queue()
-    job = queue.fetch_job(safe_job_id)
+    job = get_redis_queue().fetch_job(safe_job_id)
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
     rq_status = job.get_status()
     progress = 100 if rq_status == "finished" else int(job.meta.get("progress", 0))
     error = str(job.exc_info).splitlines()[-1] if rq_status == "failed" and job.exc_info else None
-    return {
-        "job_id": safe_job_id,
-        "status": rq_status,
-        "progress": progress,
-        "error": error,
-        "result": job.result,
-    }
+    return {"job_id": safe_job_id, "status": rq_status, "progress": progress, "error": error, "result": job.result}
 
 
 @app.get("/v1/jobs/{job_id}/output", dependencies=[Depends(verify_worker_auth)])
@@ -145,8 +118,7 @@ def download_job_output(job_id: str):
 @app.post("/v1/jobs/{job_id}/control", dependencies=[Depends(verify_worker_auth)])
 def control_job(job_id: str, req: JobControlRequest):
     safe_job_id = validate_safe_id(job_id, "job ID")
-    queue = get_redis_queue()
-    job = queue.fetch_job(safe_job_id)
+    job = get_redis_queue().fetch_job(safe_job_id)
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
     if req.action == "cancel":
@@ -165,36 +137,27 @@ def control_job(job_id: str, req: JobControlRequest):
 
 @app.post("/v1/live/session", dependencies=[Depends(verify_worker_auth)])
 def manage_live_session(req: LiveSessionRequest):
-    if not engine.weights_loaded or not engine.health()["gpu_available"]:
-        raise HTTPException(
-            status_code=503,
-            detail="CUDA GPU and PersonaLive weights are required for live portrait streaming.",
-        )
-    session_id = (
-        validate_safe_id(req.session_id, "session ID")
-        if req.session_id
-        else f"live_{secrets.token_hex(8)}"
-    )
-    return {
-        "session_id": session_id,
-        "status": "stopped" if req.action == "stop" else "ready",
-        "ws_path": f"/ws/live/{session_id}",
-        "target_fps": req.target_fps,
-    }
+    health = engine.health()
+    if not engine.weights_loaded or not health["gpu_available"]:
+        raise HTTPException(status_code=503, detail="CUDA GPU and LivePortrait weights are required for live portrait streaming.")
+    session_id = validate_safe_id(req.session_id, "session ID") if req.session_id else f"live_{secrets.token_hex(8)}"
+    return {"session_id": session_id, "status": "stopped" if req.action == "stop" else "ready", "ws_path": f"/ws/live/{session_id}/{req.project_id}", "target_fps": req.target_fps, "engine": "LivePortrait"}
 
 
-@app.websocket("/ws/live/{session_id}")
-async def live_stream_socket(websocket: WebSocket, session_id: str):
-    if not SAFE_ID_PATTERN.match(session_id):
+@app.websocket("/ws/live/{session_id}/{project_id}")
+async def live_stream_socket(websocket: WebSocket, session_id: str, project_id: str):
+    if not SAFE_ID_PATTERN.match(session_id) or not SAFE_ID_PATTERN.match(project_id):
         await websocket.close(code=1008)
         return
     await websocket.accept()
     try:
         while True:
             frame_bytes = await websocket.receive_bytes()
-            if not engine.weights_loaded:
-                await websocket.send_json({"error": "Model weights not loaded"})
+            try:
+                output_bytes = engine.animate_frame(project_id, frame_bytes)
+                await websocket.send_bytes(output_bytes)
+            except RuntimeError as exc:
+                await websocket.send_json({"error": str(exc)})
                 break
-            await websocket.send_bytes(frame_bytes)
     except WebSocketDisconnect:
         pass
