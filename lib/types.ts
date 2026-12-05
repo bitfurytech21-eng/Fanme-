@@ -119,6 +119,9 @@ export interface InferenceServiceStatus {
   reachable: boolean;
   engine: string;
   gpuAvailable: boolean;
+  device?: 'cpu' | 'cuda';
+  ready?: boolean;
+  weightsLoaded?: boolean;
   gpuName?: string;
   vramTotalGb?: number;
   liveStreamingSupported: boolean;
