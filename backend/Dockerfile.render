@@ -16,7 +16,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 RUN python3 -m pip install --no-cache-dir --upgrade pip
 
-RUN git clone --depth 1 https://github.com/KwaiVGI/LivePortrait.git /opt/LivePortrait && \
+RUN git clone --depth 1 https://github.com/KlingAIResearch/LivePortrait.git /opt/LivePortrait && \
     python3 -m pip install --no-cache-dir -r /opt/LivePortrait/requirements.txt
 
 # Replace any upstream GPU wheels with CPU-only PyTorch and ONNX Runtime.
