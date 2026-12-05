@@ -1,0 +1,6 @@
+{
+  "name": "PersonaFlow — AI Live Portrait Animation Studio",
+  "description": "Professional AI portrait animation, reference fusion, and real-time live streaming studio inspired by PersonaLive.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
