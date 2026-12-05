@@ -1,78 +1,85 @@
-# LivePortrait CUDA worker deployment
+# Fanme LivePortrait CUDA deployment
 
-This backend runs the official **human** LivePortrait inference CLI. It requires an NVIDIA GPU, a working NVIDIA container runtime, Redis, and the official pretrained model files. A CPU-only web host will not pass the worker readiness check.
+Fanme's first production inference stage runs the official **human** LivePortrait image-to-video pipeline. It needs an NVIDIA GPU with a compatible NVIDIA container runtime, persistent storage for model weights and generated media, and a Redis service.
 
-## 1. Prepare the model files
+## Recommended RunPod layout
 
-The Docker image clones the official source into `/opt/LivePortrait` and installs its Python dependencies. Model weights are not baked into the image.
+Use **one RunPod GPU Pod** for the API and RQ worker. The container starts both processes, so they share the same filesystem and GPU. Use a managed/external Redis service (for example, an Upstash Redis database) and keep its connection URL private.
 
-On a machine with Git LFS installed, download the official weights into a directory on persistent storage:
+### 1. Prepare the model weights
+
+Create a persistent RunPod volume and mount it at `/workspace`. The model weights must be stored at `/workspace/pretrained_weights`.
+
+From a terminal with Git LFS installed, download the official weights:
 
 ```bash
 git lfs install
-git clone https://huggingface.co/KwaiVGI/LivePortrait /srv/fanme/pretrained_weights
+git clone https://huggingface.co/KwaiVGI/LivePortrait /workspace/pretrained_weights
 ```
 
-The mounted directory must contain the `insightface/` and `liveportrait/` folders shown in the official LivePortrait README.
+The mounted folder must contain the `insightface/` and `liveportrait/` directories expected by the official LivePortrait model layout. Keep this volume attached when the Pod is stopped or recreated.
 
-## 2. Build the image
+### 2. Build and publish the container
 
-Run this from the `backend/` directory:
+Build the image from the `backend/` directory:
 
 ```bash
 docker build -t fanme-liveportrait-worker .
 ```
 
-The image uses the CUDA 12.1 / cuDNN 8 runtime and the PyTorch 2.3.0 CUDA 12.1 wheels. The official LivePortrait requirements are installed during the image build.
+Publish it to a container registry your RunPod Pod can access, then select that image when creating the Pod. The image uses CUDA 12.1 / cuDNN 8 and PyTorch 2.3.0 CUDA 12.1 wheels. The official LivePortrait source is cloned during image build; weights are deliberately kept outside the image.
 
-## 3. Run the API and RQ worker
+### 3. Create the RunPod GPU Pod
 
-Both containers must use the same Redis service, the same model directory, and the same shared input/output directory. Replace the example Redis URL and API key with real values. Do not leave `PERSONALIVE_API_KEY` empty on a network-accessible deployment.
+In RunPod, create a GPU Pod with:
 
-Start the API:
+- A CUDA-compatible NVIDIA GPU; start with an NVIDIA L4 or RTX 4090 class GPU if available in your region and budget
+- Your published Fanme container image
+- Persistent volume mounted at `/workspace`
+- HTTP port `8000` exposed
+- Container startup command left as the image default (`/app/start.sh`)
 
-```bash
-docker run -d --name fanme-inference-api --gpus all -p 8000:8000 \
-  -e REDIS_URL="redis://YOUR_REDIS_HOST:6379/0" \
-  -e PERSONALIVE_API_KEY="YOUR_LONG_RANDOM_SECRET" \
-  -e LIVEPORTRAIT_INPUT_DIR="/data/inputs" \
-  -e LIVEPORTRAIT_OUTPUT_DIR="/data/outputs" \
-  -v /srv/fanme/pretrained_weights:/opt/LivePortrait/pretrained_weights:ro \
-  -v fanme-inference-data:/data \
-  fanme-liveportrait-worker
-```
+Set these environment variables in the Pod configuration:
 
-Start the queue worker using the same settings and volumes:
+| Variable | Value |
+|---|---|
+| `REDIS_URL` | Your private Redis connection URL |
+| `PERSONALIVE_API_KEY` | A long random secret shared with the Fanme web app |
+| `LIVEPORTRAIT_WEIGHTS_DIR` | `/workspace/pretrained_weights` |
+| `LIVEPORTRAIT_INPUT_DIR` | `/workspace/data/inputs` |
+| `LIVEPORTRAIT_OUTPUT_DIR` | `/workspace/data/outputs` |
 
-```bash
-docker run -d --name fanme-inference-queue --gpus all \
-  -e REDIS_URL="redis://YOUR_REDIS_HOST:6379/0" \
-  -e PERSONALIVE_API_KEY="YOUR_LONG_RANDOM_SECRET" \
-  -e LIVEPORTRAIT_INPUT_DIR="/data/inputs" \
-  -e LIVEPORTRAIT_OUTPUT_DIR="/data/outputs" \
-  -v /srv/fanme/pretrained_weights:/opt/LivePortrait/pretrained_weights:ro \
-  -v fanme-inference-data:/data \
-  --entrypoint python3 fanme-liveportrait-worker worker.py
-```
+Do not put secrets in GitHub source files or send them in chat. Configure them as encrypted environment variables in the hosting dashboards.
 
-The API and queue worker must share the same persistent `/data` volume: the API saves uploads there and the worker reads them; the API then serves completed MP4 files from that same volume.
+### 4. Connect Fanme to the GPU worker
 
-## 4. Verify readiness
+In the environment settings of the Fanme Next.js hosting service, set:
 
-Open `https://YOUR_WORKER_HOST/health`. The response must include:
+- `PERSONALIVE_API_URL` to the public HTTPS URL RunPod assigns to port 8000
+- `PERSONALIVE_API_KEY` to exactly the same secret used by the GPU Pod
 
-- `"ready": true`
-- `"gpu_available": true`
-- `"onnx_cuda_provider_available": true`
-- `"missing_model_files": []`
+Redeploy the web app after setting these values. The Next.js server proxies authenticated user requests to the private-key-protected worker.
 
-If readiness is false, use the reported missing model files, CUDA status, or ONNX Runtime status to diagnose the deployment before sending user jobs.
+### 5. Verify GPU readiness
+
+Open the RunPod HTTPS endpoint followed by `/health`. Do not send user jobs until the response reports:
+
+- `ready: true`
+- `gpu_available: true`
+- `onnx_cuda_provider_available: true`
+- `missing_model_files: []`
+
+Also check the Pod logs for both the API server and RQ worker starting without errors. Then submit a test portrait and driving video through Fanme and confirm that a non-empty MP4 is generated and returned to the user's private media storage.
+
+## Local Docker alternative
+
+For a local NVIDIA machine with NVIDIA Container Toolkit installed, build with `docker build -t fanme-liveportrait-worker .` and run with `docker run --gpus all -p 8000:8000 -e REDIS_URL=... -e PERSONALIVE_API_KEY=... -v /srv/fanme:/workspace fanme-liveportrait-worker`.
 
 ## Scope and limitations
 
-- This deployment currently supports offline human image-to-video portrait animation.
-- The reference-fusion and live WebSocket endpoints deliberately return HTTP 501; they are not implemented by the official CLI adapter.
-- The API accepts reference images and driving videos, but requested `fps`, `resolution`, and `motion_scale` are retained as metadata and are not applied as CLI transformations yet.
+- Supported in this stage: offline human image-to-video portrait animation.
+- Reference-fusion and live WebSocket endpoints deliberately return HTTP 501; they are not implemented by the official offline CLI adapter.
+- The API accepts `fps`, `resolution`, and `motion_scale` as metadata, but the current CLI adapter does not apply them as output transformations.
 - Animal animation, real-time streaming, facial-control sliders, and video-to-video editing are not part of this stage.
 
-Official setup and model-file layout: https://github.com/KwaiVGI/LivePortrait
+Official upstream source and setup: https://github.com/KwaiVGI/LivePortrait
