@@ -1,3 +1,9 @@
+envVarGroups:
+  - name: fanme-shared-inference-secret
+    envVars:
+      - key: PERSONALIVE_API_KEY
+        generateValue: true
+
 services:
   - type: keyvalue
     name: fanme-redis
@@ -26,8 +32,7 @@ services:
           type: keyvalue
           name: fanme-redis
           property: connectionString
-      - key: PERSONALIVE_API_KEY
-        sync: false
+      - fromGroup: fanme-shared-inference-secret
       - key: LIVEPORTRAIT_DEVICE
         value: cpu
       - key: LIVEPORTRAIT_SOURCE_DIR
@@ -42,3 +47,26 @@ services:
         value: "14400"
       - key: LIVEPORTRAIT_JOB_TIMEOUT_SECONDS
         value: "14400"
+
+  - type: web
+    name: fanme-web
+    runtime: node
+    plan: 1c-2g
+    region: oregon
+    autoDeployTrigger: checksPass
+    buildCommand: npm install && npm run build && mkdir -p .next/standalone/.next && cp -r .next/static .next/standalone/.next/static && if [ -d public ]; then cp -r public .next/standalone/public; fi
+    startCommand: node .next/standalone/server.js
+    disk:
+      name: fanme-user-media
+      mountPath: /var/data
+      sizeGB: 20
+    envVars:
+      - key: HOSTNAME
+        value: 0.0.0.0
+      - key: MEDIA_STORAGE_DIR
+        value: /var/data/personaflow-media
+      - key: APP_URL
+        sync: false
+      - key: PERSONALIVE_API_URL
+        sync: false
+      - fromGroup: fanme-shared-inference-secret
