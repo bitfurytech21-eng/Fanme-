@@ -59,7 +59,7 @@ Then submit a short test portrait and driving video through Fanme. Confirm that 
 
 ## Current feature limitations
 
-- This deployment supports the current offline human portrait image-to-video job path only.
+- This deployment supports the current offline human portrait image-to-video job path only. The configured CPU flag is explicitly marked work-in-progress by the upstream project; do not consider this a production-quality inference engine until the image build and a real end-to-end MP4 test both pass.
 - Reference fusion and live WebSocket streaming remain unimplemented (HTTP 501).
 - Requested fps, resolution, and motion_scale are currently recorded as metadata; the existing CLI adapter does not apply them as output transformations.
 - Animal animation is not included.
