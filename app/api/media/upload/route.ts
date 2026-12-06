@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { verifyBearerToken } from '@/lib/firebase-admin';
+import { verifyBearerToken } from '@/lib/auth-server';
 import { checkRateLimit } from '@/lib/rate-limit';
 import { assertSafeId, validateMagicBytes, writeUserMediaFile } from '@/lib/storage';
 import { generateSafeId } from '@/lib/plans';
