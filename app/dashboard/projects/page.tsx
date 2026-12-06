@@ -14,11 +14,11 @@ import {
   setDoc,
   updateDoc,
   where,
-} from 'firebase/firestore';
+} from '@/lib/neon-store';
 import { Edit3, FolderPlus, Search, Trash2 } from 'lucide-react';
-import { db } from '@/lib/firebase';
+import { db } from '@/lib/neon-store';
 import { generateSafeId } from '@/lib/plans';
-import { OperationType, handleFirestoreError } from '@/lib/firestore-errors';
+import { OperationType, handleFirestoreError } from '@/lib/neon-store';
 import { useAuth } from '@/components/auth-provider';
 import { DashboardShell } from '@/components/dashboard-shell';
 import type { MediaAssetRecord, ProjectRecord } from '@/lib/types';
