@@ -70,7 +70,7 @@ export async function POST(req: Request) {
 
     if (name === "call_candidates") {
       const callRecord = await getCallRecord(id!);
-      assertCallAccess(callRecord, current.uid, true);
+      assertCallAccess(callRecord, current.uid);
       if (operation === "list") {
         const rows = await db.select().from(callIceCandidate).where(and(eq(callIceCandidate.callId, id!), eq(callIceCandidate.participantRole, role!))).orderBy(asc(callIceCandidate.createdAt));
         return NextResponse.json({ rows: rows.map((row) => serializeRow(name, row)) });
