@@ -12,6 +12,7 @@ export interface FanmeUser {
   emailVerified: boolean;
   displayName: string;
   image?: string | null;
+  providerData?: Array<{ providerId: string }>;
 }
 
 interface AuthContextValue {
@@ -54,6 +55,7 @@ function mapUser(value: SessionUser | null | undefined): FanmeUser | null {
     emailVerified: Boolean(value.emailVerified),
     displayName: value.name || value.email.split('@')[0] || 'Creator',
     image: value.image,
+    providerData: [],
   };
 }
 
