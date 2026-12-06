@@ -5,7 +5,7 @@ import { collection, deleteDoc, doc, getDocs, limit, orderBy, query, where } fro
 import { Download, Search, Trash2 } from 'lucide-react';
 import { db } from '@/lib/neon-store';
 import { formatBytes } from '@/lib/plans';
-import { OperationType, handleFirestoreError } from '@/lib/neon-store';
+import { OperationType, handleStoreError } from '@/lib/neon-store';
 import { useAuth } from '@/components/auth-provider';
 import { DashboardShell } from '@/components/dashboard-shell';
 import { SecureMedia } from '@/components/secure-media';
@@ -30,7 +30,7 @@ export default function MediaLibraryPage() {
             where('ownerId', '==', user.uid),
             limit(60)
           )
-        ).catch((err) => handleFirestoreError(err, OperationType.LIST, 'media_assets')),
+        ).catch((err) => handleStoreError(err, OperationType.LIST, 'media_assets')),
         authFetch('/api/media/usage').then((r) => r.json()),
       ]);
       const toMs = (t: unknown) =>
