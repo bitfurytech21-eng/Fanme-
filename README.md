@@ -19,7 +19,8 @@ The repository includes a Render Blueprint at [render.yaml](./render.yaml). It p
 3. Review the plans and persistent-disk sizes in `render.yaml` before approving.
 4. Supply the actual HTTPS URLs for `APP_URL` and `PERSONALIVE_API_URL` when prompted. Correct them in the `fanme-web` Environment page if Render assigns different hostnames.
 5. After the first inference-service deploy, download model weights to its persistent disk as described in [backend/DEPLOYMENT.md](./backend/DEPLOYMENT.md).
-6. Add the deployed web hostname to Firebase Authentication's Authorized domains and deploy the Firestore rules using the included `firebase.json` and `.firebaserc`.
+6. Set `DATABASE_URL` to the Neon pooled connection string, configure `BETTER_AUTH_SECRET`, and set `BETTER_AUTH_URL` and `APP_URL` to the deployed web origin. Configure Google OAuth credentials and Resend email credentials if those sign-in and email flows are required.
+7. Run the SQL in `drizzle/0001_neon_better_auth.sql` against the Neon database before the first deploy.
 
 ## CPU inference warning
 
@@ -45,8 +46,13 @@ See [backend/DEPLOYMENT.md](./backend/DEPLOYMENT.md) for detailed setup and veri
 
 ## Live camera and calling MVP
 
-The `feature/realtime-camera-webrtc` branch adds browser-based camera looks and one-to-one WebRTC calling with Firestore signaling. It supports shareable call invitations, camera/microphone controls, and live canvas-based image adjustments. It does **not** yet provide AI face identity transformation, advanced face tracking, native mobile apps, or Windows/macOS virtual-camera drivers.
+The `feature/realtime-camera-webrtc` branch adds browser-based camera looks and one-to-one WebRTC calling with application signaling. It supports shareable call invitations, camera/microphone controls, and live canvas-based image adjustments. It does **not** yet provide AI face identity transformation, advanced face tracking, native mobile apps, or Windows/macOS virtual-camera drivers.
 
-Before testing calls, deploy the updated Firestore rules and configure a production TURN provider. See [docs/WEBRTC_CALLING_MVP.md](./docs/WEBRTC_CALLING_MVP.md) for deployment steps, environment variables, security notes, and acceptance tests.
+Before testing calls, configure a production TURN provider. See [docs/WEBRTC_CALLING_MVP.md](./docs/WEBRTC_CALLING_MVP.md) for deployment steps, environment variables, security notes, and acceptance tests.
 
 WhatsApp, Messenger, and Telegram can be used to share Fanme call links. Direct replacement of their built-in mobile-call cameras is not supported by their mobile APIs.
+
+
+## Authentication and database
+
+Fanme uses Better Auth for email/password and optional Google sign-in, with Neon PostgreSQL as the persistent database. Firebase and Supabase are not part of the runtime architecture. Apply the SQL migration in `drizzle/0001_neon_better_auth.sql` to the Neon database before deploying. Set `DATABASE_URL`, `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, `APP_URL`, `ADMIN_BOOTSTRAP_EMAIL`, and Resend email variables in Render. Google sign-in additionally requires `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`.
