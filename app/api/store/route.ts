@@ -99,6 +99,7 @@ export async function POST(req: Request) {
     }
 
     if (operation === "list") {
+      if (name === "abuse_reports" && !admin) return NextResponse.json({ error: "Administrator privileges required." }, { status: 403 });
       const conditions: any[] = [];
       if (OWNER_SCOPED.has(name)) conditions.push(eq(table.ownerId, current.uid));
       if (name === "calls") conditions.push(or(eq(call.callerId, current.uid), eq(call.calleeId, current.uid)));
@@ -124,6 +125,7 @@ export async function POST(req: Request) {
     if (!id) return NextResponse.json({ error: "A document ID is required." }, { status: 400 });
 
     if (operation === "get") {
+      if (name === "abuse_reports" && !admin) return NextResponse.json({ error: "Administrator privileges required." }, { status: 403 });
       const rows = await db.select().from(table).where(eq(table.id, id)).limit(1);
       const row = rows[0];
       if (OWNER_SCOPED.has(name) && row?.ownerId !== current.uid) return NextResponse.json({ row: null });
