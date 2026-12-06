@@ -29,6 +29,7 @@ export async function verifyBearerToken(req: Request): Promise<AuthenticatedUser
   const session = await auth.api.getSession({ headers: req.headers });
   if (!session?.user) return null;
   const user = session.user as typeof session.user & { role?: string; status?: string };
+  if (user.status === "suspended") return null;
   return {
     uid: user.id,
     id: user.id,
