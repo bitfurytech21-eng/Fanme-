@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { verifyBearerToken } from '@/lib/firebase-admin';
+import { verifyBearerToken } from '@/lib/auth-server';
 import { getDirectorySizeBytes } from '@/lib/storage';
 import { ADMIN_BOOTSTRAP_EMAIL } from '@/lib/plans';
 
