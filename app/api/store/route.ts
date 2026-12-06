@@ -159,7 +159,7 @@ export async function POST(req: Request) {
         assertCallAccess(existing, current.uid, isClaimingInvite);
         if (body.data?.calleeId && body.data.calleeId !== current.uid) return NextResponse.json({ error: "Invalid call participant." }, { status: 403 });
       }
-      if (name === "users" && !admin) return NextResponse.json({ error: "Administrator privileges required." }, { status: 403 });
+      if (["users", "abuse_reports", "plans", "platform_settings", "system_activity", "contact_inquiries"].includes(name) && !admin) return NextResponse.json({ error: "Administrator privileges required." }, { status: 403 });
       const columns = getTableColumns(table);
       const patch: Record<string, any> = normalizeDates(body.data && typeof body.data === "object" ? body.data : {});
       for (const key of Object.keys(patch)) if (!columns[key] || ["id", "ownerId", "callerId", "reporterUid"].includes(key)) delete patch[key];
@@ -174,7 +174,7 @@ export async function POST(req: Request) {
       if (!existing) return NextResponse.json({ success: true });
       if (OWNER_SCOPED.has(name) && existing.ownerId !== current.uid) return NextResponse.json({ error: "Access denied." }, { status: 403 });
       if (name === "calls") assertCallAccess(existing, current.uid);
-      if (name === "users" || ADMIN_ONLY.has(name)) return NextResponse.json({ error: "Operation not permitted." }, { status: 403 });
+      if (name === "users" || ADMIN_ONLY.has(name) || (name === "abuse_reports" && !admin)) return NextResponse.json({ error: "Operation not permitted." }, { status: 403 });
       await db.delete(table).where(eq(table.id, id));
       return NextResponse.json({ success: true });
     }
