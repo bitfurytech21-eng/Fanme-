@@ -15,6 +15,7 @@ export default function RegisterPage() {
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
 
   useEffect(() => {
     if (authReady && user) {
@@ -45,16 +46,9 @@ export default function RegisterPage() {
     setLoading(true);
     try {
       await registerWithEmail(email.trim(), password, displayName.trim());
-      router.push('/dashboard');
+      setNotice('Your account has been created. Check your inbox and verify your email before signing in.');
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Registration failed.';
-      if (msg.includes('operation-not-allowed')) {
-        setError(
-          'Email/Password registration is not yet enabled in Firebase Console -> Authentication -> Sign-in method. Use Google Sign-In or enable Email/Password.'
-        );
-      } else {
-        setError(msg);
-      }
+      setError(err instanceof Error ? err.message : 'Registration failed.');
     } finally {
       setLoading(false);
     }
@@ -70,6 +64,8 @@ export default function RegisterPage() {
               Start with 50 free trial credits and isolated media storage.
             </p>
           </div>
+
+          {notice && <div className="p-3 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-xs text-emerald-300 leading-relaxed">{notice}</div>}
 
           {error && (
             <div className="p-3 rounded-lg bg-red-500/10 border border-red-500/30 text-xs text-red-300 leading-relaxed">
