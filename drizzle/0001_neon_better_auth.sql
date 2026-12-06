@@ -89,3 +89,23 @@ CREATE TABLE IF NOT EXISTS "system_activity" (
   "target_type" text NOT NULL, "target_id" text NOT NULL, "summary" text NOT NULL,
   "created_at" timestamp DEFAULT now() NOT NULL
 );
+
+ALTER TABLE "projects" ADD COLUMN IF NOT EXISTS "fused_at" timestamp;
+ALTER TABLE "media_assets" ADD COLUMN IF NOT EXISTS "width" integer;
+ALTER TABLE "media_assets" ADD COLUMN IF NOT EXISTS "height" integer;
+ALTER TABLE "animation_jobs" ADD COLUMN IF NOT EXISTS "fps" integer;
+ALTER TABLE "animation_jobs" ADD COLUMN IF NOT EXISTS "resolution" text;
+ALTER TABLE "animation_jobs" ADD COLUMN IF NOT EXISTS "motion_scale" integer;
+ALTER TABLE "animation_jobs" ADD COLUMN IF NOT EXISTS "output_asset_id" text;
+CREATE TABLE IF NOT EXISTS "calls" (
+  "id" text PRIMARY KEY NOT NULL, "caller_id" text NOT NULL REFERENCES "user"("id") ON DELETE CASCADE,
+  "callee_id" text, "state" text DEFAULT 'ringing' NOT NULL, "offer" jsonb, "answer" jsonb,
+  "created_at" timestamp DEFAULT now() NOT NULL, "updated_at" timestamp DEFAULT now() NOT NULL
+);
+CREATE INDEX IF NOT EXISTS "calls_caller_idx" ON "calls" ("caller_id");
+CREATE INDEX IF NOT EXISTS "calls_callee_idx" ON "calls" ("callee_id");
+CREATE TABLE IF NOT EXISTS "call_ice_candidates" (
+  "id" text PRIMARY KEY NOT NULL, "call_id" text NOT NULL REFERENCES "calls"("id") ON DELETE CASCADE,
+  "participant_role" text NOT NULL, "candidate" jsonb NOT NULL, "created_at" timestamp DEFAULT now() NOT NULL
+);
+CREATE INDEX IF NOT EXISTS "call_ice_candidates_call_idx" ON "call_ice_candidates" ("call_id");
