@@ -1,25 +1,22 @@
 'use client';
 
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import {
-  User,
-  onAuthStateChanged,
-  signInWithPopup,
-  signInWithEmailAndPassword,
-  createUserWithEmailAndPassword,
-  sendEmailVerification,
-  sendPasswordResetEmail,
-  updateProfile,
-  signOut,
-} from 'firebase/auth';
-import { doc, getDoc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
-import { auth, db, googleAuthProvider, testFirestoreConnection } from '@/lib/firebase';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { authClient } from '@/lib/auth-client';
 import { ADMIN_BOOTSTRAP_EMAIL } from '@/lib/plans';
-import { OperationType, handleFirestoreError } from '@/lib/firestore-errors';
 import type { UserProfile } from '@/lib/types';
 
+export interface FanmeUser {
+  uid: string;
+  id: string;
+  email: string;
+  emailVerified: boolean;
+  displayName: string;
+  image?: string | null;
+  providerData?: Array<{ providerId: string }>;
+}
+
 interface AuthContextValue {
-  user: User | null;
+  user: FanmeUser | null;
   profile: UserProfile | null;
   authReady: boolean;
   isAdmin: boolean;
@@ -36,229 +33,148 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
+type SessionUser = {
+  id: string;
+  email: string;
+  emailVerified: boolean;
+  name: string;
+  image?: string | null;
+  role?: string;
+  status?: string;
+  planId?: string;
+  creditsRemaining?: number;
+  creditsTotal?: number;
+};
+
+function mapUser(value: SessionUser | null | undefined): FanmeUser | null {
+  if (!value) return null;
+  return {
+    uid: value.id,
+    id: value.id,
+    email: value.email,
+    emailVerified: Boolean(value.emailVerified),
+    displayName: value.name || value.email.split('@')[0] || 'Creator',
+    image: value.image,
+    providerData: [],
+  };
+}
+
+function mapProfile(value: SessionUser | null | undefined): UserProfile | null {
+  if (!value) return null;
+  return {
+    uid: value.id,
+    email: value.email,
+    displayName: value.name || value.email.split('@')[0] || 'Creator',
+    role: value.role === 'admin' ? 'admin' : 'user',
+    status: value.status === 'suspended' ? 'suspended' : 'active',
+    planId: (value.planId || 'free') as UserProfile['planId'],
+    creditsRemaining: Number(value.creditsRemaining ?? 50),
+    creditsTotal: Number(value.creditsTotal ?? 50),
+    emailVerified: Boolean(value.emailVerified),
+  };
+}
+
 export function AuthProvider({ children }: { children: React.ReactNode }) {
-  const [user, setUser] = useState<User | null>(null);
+  const { data: session, isPending } = authClient.useSession();
   const [profile, setProfile] = useState<UserProfile | null>(null);
-  const [authReady, setAuthReady] = useState(false);
-
-  const syncUserProfile = useCallback(async (firebaseUser: User): Promise<UserProfile | null> => {
-    const userPath = `users/${firebaseUser.uid}`;
-    const userRef = doc(db, 'users', firebaseUser.uid);
-    const isBootstrapAdmin =
-      firebaseUser.email === ADMIN_BOOTSTRAP_EMAIL && firebaseUser.emailVerified;
-
-    try {
-      const snap = await getDoc(userRef);
-      if (snap.exists()) {
-        const existing = snap.data() as UserProfile;
-        if (existing.emailVerified !== firebaseUser.emailVerified) {
-          await updateDoc(userRef, {
-            emailVerified: firebaseUser.emailVerified,
-            updatedAt: serverTimestamp(),
-          });
-          return { ...existing, emailVerified: firebaseUser.emailVerified };
-        }
-        return existing;
-      }
-
-      const initialProfile: UserProfile = {
-        uid: firebaseUser.uid,
-        email: firebaseUser.email || 'user@example.com',
-        displayName:
-          firebaseUser.displayName?.trim() ||
-          firebaseUser.email?.split('@')[0] ||
-          'Creator',
-        role: isBootstrapAdmin ? 'admin' : 'user',
-        status: 'active',
-        planId: 'free',
-        creditsRemaining: 50,
-        creditsTotal: 50,
-        emailVerified: firebaseUser.emailVerified,
-      };
-
-      await setDoc(userRef, {
-        ...initialProfile,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-
-      const subRef = doc(db, 'subscriptions', firebaseUser.uid);
-      const subSnap = await getDoc(subRef);
-      if (!subSnap.exists()) {
-        await setDoc(subRef, {
-          ownerId: firebaseUser.uid,
-          planId: 'free',
-          billingCycle: 'monthly',
-          status: 'active',
-          updatedAt: serverTimestamp(),
-        });
-      }
-
-      return initialProfile;
-    } catch (error) {
-      handleFirestoreError(error, OperationType.WRITE, userPath);
-    }
-  }, []);
+  const sessionUser = session?.user as SessionUser | undefined;
+  const user = useMemo(() => mapUser(sessionUser), [sessionUser]);
 
   useEffect(() => {
-    void testFirestoreConnection();
-    let settled = false;
-    const fallbackTimer = window.setTimeout(() => {
-      if (!settled) {
-        settled = true;
-        setAuthReady(true);
-      }
-    }, 3000);
-
-    let unsubscribe = () => {};
-    try {
-      unsubscribe = onAuthStateChanged(
-        auth,
-        async (nextUser) => {
-          setUser(nextUser);
-          if (nextUser) {
-            try {
-              const loaded = await syncUserProfile(nextUser);
-              setProfile(loaded);
-            } catch (err) {
-              console.error('Failed to sync profile:', err);
-              setProfile(null);
-            }
-          } else {
-            setProfile(null);
-          }
-          settled = true;
-          window.clearTimeout(fallbackTimer);
-          setAuthReady(true);
-        },
-        (err) => {
-          console.error('Firebase auth observer error:', err);
-          settled = true;
-          window.clearTimeout(fallbackTimer);
-          setAuthReady(true);
-        }
-      );
-    } catch (err) {
-      console.error('Firebase auth initialization failed:', err);
-      settled = true;
-      window.clearTimeout(fallbackTimer);
-      Promise.resolve().then(() => setAuthReady(true));
-    }
-
-    return () => {
-      window.clearTimeout(fallbackTimer);
-      unsubscribe();
-    };
-  }, [syncUserProfile]);
+    setProfile(mapProfile(sessionUser));
+  }, [sessionUser]);
 
   const signInWithGoogle = useCallback(async () => {
-    await signInWithPopup(auth, googleAuthProvider);
+    const result = await authClient.signIn.social({
+      provider: 'google',
+      callbackURL: '/dashboard',
+    });
+    if (result.error) throw new Error(result.error.message || 'Google sign-in failed.');
   }, []);
 
   const signInWithEmail = useCallback(async (email: string, password: string) => {
-    await signInWithEmailAndPassword(auth, email, password);
+    const result = await authClient.signIn.email({ email, password, callbackURL: '/dashboard' });
+    if (result.error) throw new Error(result.error.message || 'Sign-in failed.');
   }, []);
 
-  const registerWithEmail = useCallback(
-    async (email: string, password: string, displayName: string) => {
-      const cred = await createUserWithEmailAndPassword(auth, email, password);
-      if (displayName.trim()) {
-        await updateProfile(cred.user, { displayName: displayName.trim() });
-      }
-      await sendEmailVerification(cred.user);
-    },
-    []
-  );
+  const registerWithEmail = useCallback(async (email: string, password: string, displayName: string) => {
+    const result = await authClient.signUp.email({
+      email,
+      password,
+      name: displayName,
+      callbackURL: '/dashboard',
+    });
+    if (result.error) throw new Error(result.error.message || 'Registration failed.');
+  }, []);
 
   const resendVerification = useCallback(async () => {
-    if (!auth.currentUser) throw new Error('No active user session.');
-    await sendEmailVerification(auth.currentUser);
-  }, []);
+    if (!user?.email) throw new Error('Sign in or register before requesting verification.');
+    const result = await authClient.sendVerificationEmail({
+      email: user.email,
+      callbackURL: '/dashboard',
+    });
+    if (result.error) throw new Error(result.error.message || 'Unable to send verification email.');
+  }, [user]);
 
   const sendPasswordReset = useCallback(async (email: string) => {
-    await sendPasswordResetEmail(auth, email);
+    const result = await authClient.requestPasswordReset({
+      email,
+      redirectTo: '/reset-password',
+    });
+    if (result.error) throw new Error(result.error.message || 'Unable to request password reset.');
   }, []);
 
-  const updateDisplayName = useCallback(
-    async (displayName: string) => {
-      if (!auth.currentUser) throw new Error('Sign in required.');
-      const trimmed = displayName.trim();
-      if (!trimmed || trimmed.length > 100) {
-        throw new Error('Display name must be between 1 and 100 characters.');
-      }
-      await updateProfile(auth.currentUser, { displayName: trimmed });
-      const userRef = doc(db, 'users', auth.currentUser.uid);
-      try {
-        await updateDoc(userRef, {
-          displayName: trimmed,
-          updatedAt: serverTimestamp(),
-        });
-        setProfile((prev) => (prev ? { ...prev, displayName: trimmed } : prev));
-      } catch (error) {
-        handleFirestoreError(error, OperationType.UPDATE, `users/${auth.currentUser.uid}`);
-      }
-    },
-    []
-  );
+  const updateDisplayName = useCallback(async (displayName: string) => {
+    const trimmed = displayName.trim();
+    if (!trimmed || trimmed.length > 100) {
+      throw new Error('Display name must be between 1 and 100 characters.');
+    }
+    const result = await authClient.updateUser({ name: trimmed });
+    if (result.error) throw new Error(result.error.message || 'Unable to update display name.');
+    setProfile((previous) => previous ? { ...previous, displayName: trimmed } : previous);
+  }, []);
 
   const refreshProfile = useCallback(async () => {
-    if (!auth.currentUser) return;
-    await auth.currentUser.reload();
-    const updatedUser = auth.currentUser;
-    setUser(updatedUser);
-    const loaded = await syncUserProfile(updatedUser);
-    setProfile(loaded);
-  }, [syncUserProfile]);
+    await authClient.getSession();
+  }, []);
 
   const logout = useCallback(async () => {
-    await signOut(auth);
+    const result = await authClient.signOut();
+    if (result.error) throw new Error(result.error.message || 'Unable to sign out.');
     setProfile(null);
   }, []);
 
   const authFetch = useCallback(async (input: RequestInfo | URL, init?: RequestInit) => {
-    const current = auth.currentUser;
-    if (!current) {
-      throw new Error('Authentication required.');
-    }
-    const token = await current.getIdToken();
-    const headers = new Headers(init?.headers);
-    headers.set('Authorization', `Bearer ${token}`);
-    return fetch(input, { ...init, headers });
+    return fetch(input, { ...init, credentials: 'include' });
   }, []);
 
   const isAdmin = Boolean(
     user &&
-      user.emailVerified &&
-      (profile?.role === 'admin' || user.email === ADMIN_BOOTSTRAP_EMAIL)
+    user.emailVerified &&
+    (profile?.role === 'admin' || user.email.toLowerCase() === ADMIN_BOOTSTRAP_EMAIL.toLowerCase())
   );
 
-  return (
-    <AuthContext.Provider
-      value={{
-        user,
-        profile,
-        authReady,
-        isAdmin,
-        signInWithGoogle,
-        signInWithEmail,
-        registerWithEmail,
-        resendVerification,
-        sendPasswordReset,
-        updateDisplayName,
-        logout,
-        refreshProfile,
-        authFetch,
-      }}
-    >
-      {children}
-    </AuthContext.Provider>
-  );
+  const value = useMemo<AuthContextValue>(() => ({
+    user,
+    profile,
+    authReady: !isPending,
+    isAdmin,
+    signInWithGoogle,
+    signInWithEmail,
+    registerWithEmail,
+    resendVerification,
+    sendPasswordReset,
+    updateDisplayName,
+    logout,
+    refreshProfile,
+    authFetch,
+  }), [user, profile, isPending, isAdmin, signInWithGoogle, signInWithEmail, registerWithEmail, resendVerification, sendPasswordReset, updateDisplayName, logout, refreshProfile, authFetch]);
+
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 
 export function useAuth(): AuthContextValue {
-  const ctx = useContext(AuthContext);
-  if (!ctx) {
-    throw new Error('useAuth must be used inside AuthProvider');
-  }
-  return ctx;
+  const context = useContext(AuthContext);
+  if (!context) throw new Error('useAuth must be used inside AuthProvider');
+  return context;
 }

@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { verifyBearerToken } from '@/lib/firebase-admin';
+import { verifyBearerToken } from '@/lib/auth-server';
 import { getPersonaLiveBaseUrl, getPersonaLiveHeaders } from '@/lib/inference-client';
 import { assertSafeId, writeUserMediaFile } from '@/lib/storage';
 import { generateSafeId } from '@/lib/plans';

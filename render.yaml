@@ -67,6 +67,22 @@ services:
         value: /var/data/personaflow-media
       - key: APP_URL
         sync: false
+      - key: BETTER_AUTH_URL
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: BETTER_AUTH_SECRET
+        generateValue: true
+      - key: ADMIN_BOOTSTRAP_EMAIL
+        value: bitfurytech21@gmail.com
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false
+      - key: RESEND_API_KEY
+        sync: false
+      - key: RESEND_FROM_EMAIL
+        sync: false
       - key: PERSONALIVE_API_URL
         sync: false
       - fromGroup: fanme-shared-inference-secret

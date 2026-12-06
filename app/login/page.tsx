@@ -54,7 +54,7 @@ export default function LoginPage() {
       const msg = err instanceof Error ? err.message : 'Authentication failed.';
       if (msg.includes('operation-not-allowed')) {
         setError(
-          'Email/Password sign-in is not yet enabled in Firebase Console -> Authentication -> Sign-in method. Please sign in with Google or enable Email/Password.'
+          'Email/password sign-in is unavailable. Please check the authentication configuration or contact support.'
         );
       } else {
         setError(msg);

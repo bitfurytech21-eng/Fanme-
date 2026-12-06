@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { verifyBearerToken } from '@/lib/firebase-admin';
+import { verifyBearerToken } from '@/lib/auth-server';
 import { deleteUserMediaFile, readUserMediaFile } from '@/lib/storage';
 
 export async function GET(

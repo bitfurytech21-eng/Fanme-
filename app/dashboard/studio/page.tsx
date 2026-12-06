@@ -14,7 +14,7 @@ import {
   setDoc,
   updateDoc,
   where,
-} from 'firebase/firestore';
+} from '@/lib/neon-store';
 import {
   AlertCircle,
   CheckCircle2,
@@ -30,9 +30,9 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
-import { db } from '@/lib/firebase';
+import { db } from '@/lib/neon-store';
 import { generateSafeId, formatBytes } from '@/lib/plans';
-import { OperationType, handleFirestoreError } from '@/lib/firestore-errors';
+import { OperationType, handleStoreError } from '@/lib/neon-store';
 import { useAuth } from '@/components/auth-provider';
 import { DashboardShell } from '@/components/dashboard-shell';
 import { SecureMedia } from '@/components/secure-media';
@@ -81,14 +81,14 @@ function StudioContent() {
             where('ownerId', '==', user.uid),
             limit(50)
           )
-        ).catch((err) => handleFirestoreError(err, OperationType.LIST, 'projects')),
+        ).catch((err) => handleStoreError(err, OperationType.LIST, 'projects')),
         getDocs(
           query(
             collection(db, 'media_assets'),
             where('ownerId', '==', user.uid),
             limit(50)
           )
-        ).catch((err) => handleFirestoreError(err, OperationType.LIST, 'media_assets')),
+        ).catch((err) => handleStoreError(err, OperationType.LIST, 'media_assets')),
         fetch('/api/inference/status').then((r) => r.json() as Promise<InferenceServiceStatus>),
       ]);
 

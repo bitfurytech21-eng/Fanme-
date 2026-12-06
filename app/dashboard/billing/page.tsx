@@ -1,9 +1,9 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { collection, doc, getDoc, getDocs } from 'firebase/firestore';
+import { collection, doc, getDoc, getDocs } from '@/lib/neon-store';
 import { AlertCircle, CreditCard, Receipt } from 'lucide-react';
-import { db } from '@/lib/firebase';
+import { db } from '@/lib/neon-store';
 import { DEFAULT_PRICING_PLANS } from '@/lib/plans';
 import { useAuth } from '@/components/auth-provider';
 import { DashboardShell } from '@/components/dashboard-shell';

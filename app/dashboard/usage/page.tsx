@@ -1,9 +1,9 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { collection, getDocs, limit, orderBy, query, where } from 'firebase/firestore';
-import { db } from '@/lib/firebase';
-import { OperationType, handleFirestoreError } from '@/lib/firestore-errors';
+import { collection, getDocs, limit, orderBy, query, where } from '@/lib/neon-store';
+import { db } from '@/lib/neon-store';
+import { OperationType, handleStoreError } from '@/lib/neon-store';
 import { useAuth } from '@/components/auth-provider';
 import { DashboardShell } from '@/components/dashboard-shell';
 import type { AnimationJobRecord, UsageLogRecord } from '@/lib/types';
@@ -27,14 +27,14 @@ export default function UsageHistoryPage() {
               where('ownerId', '==', user.uid),
               limit(50)
             )
-          ).catch((err) => handleFirestoreError(err, OperationType.LIST, 'jobs')),
+          ).catch((err) => handleStoreError(err, OperationType.LIST, 'jobs')),
           getDocs(
             query(
               collection(db, 'usage_logs'),
               where('ownerId', '==', user.uid),
               limit(50)
             )
-          ).catch((err) => handleFirestoreError(err, OperationType.LIST, 'usage_logs')),
+          ).catch((err) => handleStoreError(err, OperationType.LIST, 'usage_logs')),
         ]);
         if (!active) return;
         const toMs = (t: unknown) =>

@@ -1,8 +1,8 @@
 'use client';
 
 import React, { useState } from 'react';
-import { doc, serverTimestamp, setDoc } from 'firebase/firestore';
-import { db } from '@/lib/firebase';
+import { doc, serverTimestamp, setDoc } from '@/lib/neon-store';
+import { db } from '@/lib/neon-store';
 import { generateSafeId } from '@/lib/plans';
 import { useAuth } from '@/components/auth-provider';
 import { DashboardShell } from '@/components/dashboard-shell';

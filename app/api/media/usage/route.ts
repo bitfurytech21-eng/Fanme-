@@ -1,7 +1,6 @@
 import { NextResponse } from 'next/server';
-import { verifyBearerToken } from '@/lib/firebase-admin';
+import { verifyBearerToken } from '@/lib/auth-server';
 import { getDirectorySizeBytes } from '@/lib/storage';
-import { ADMIN_BOOTSTRAP_EMAIL } from '@/lib/plans';
 
 export async function GET(req: Request) {
   const user = await verifyBearerToken(req);
@@ -14,7 +13,7 @@ export async function GET(req: Request) {
 
   try {
     if (scope === 'global') {
-      if (!user.email_verified || user.email !== ADMIN_BOOTSTRAP_EMAIL) {
+      if (!user.email_verified || user.role !== 'admin') {
         return NextResponse.json({ error: 'Administrator privileges required.' }, { status: 403 });
       }
       const globalUsage = await getDirectorySizeBytes();
