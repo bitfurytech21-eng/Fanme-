@@ -95,7 +95,7 @@ ALTER TABLE "media_assets" ADD COLUMN IF NOT EXISTS "width" integer;
 ALTER TABLE "media_assets" ADD COLUMN IF NOT EXISTS "height" integer;
 ALTER TABLE "animation_jobs" ADD COLUMN IF NOT EXISTS "fps" integer;
 ALTER TABLE "animation_jobs" ADD COLUMN IF NOT EXISTS "resolution" text;
-ALTER TABLE "animation_jobs" ADD COLUMN IF NOT EXISTS "motion_scale" integer;
+ALTER TABLE "animation_jobs" ADD COLUMN IF NOT EXISTS "motion_scale" real;
 ALTER TABLE "animation_jobs" ADD COLUMN IF NOT EXISTS "output_asset_id" text;
 CREATE TABLE IF NOT EXISTS "calls" (
   "id" text PRIMARY KEY NOT NULL, "caller_id" text NOT NULL REFERENCES "user"("id") ON DELETE CASCADE,
