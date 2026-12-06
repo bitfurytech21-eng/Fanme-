@@ -15,7 +15,18 @@ const EFFECTS: { id: EffectId; label: string; filter: string }[] = [
   { id: 'mono', label: 'Mono', filter: 'grayscale(1)' },
   { id: 'soft', label: 'Soft focus', filter: 'brightness(1.06) saturate(1.08)' },
 ];
-const ICE_SERVERS: RTCConfiguration = { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] };
+const turnUrls = (process.env.NEXT_PUBLIC_TURN_URL || '').split(',').map((url) => url.trim()).filter(Boolean);
+const turnConfigured = turnUrls.length > 0 && Boolean(process.env.NEXT_PUBLIC_TURN_USERNAME) && Boolean(process.env.NEXT_PUBLIC_TURN_CREDENTIAL);
+const ICE_SERVERS: RTCConfiguration = {
+  iceServers: [
+    { urls: 'stun:stun.l.google.com:19302' },
+    ...(turnConfigured ? [{
+      urls: turnUrls,
+      username: process.env.NEXT_PUBLIC_TURN_USERNAME,
+      credential: process.env.NEXT_PUBLIC_TURN_CREDENTIAL,
+    }] : []),
+  ],
+};
 
 export default function LiveStudioPage() {
   const { user, authReady } = useAuth();
@@ -205,6 +216,11 @@ export default function LiveStudioPage() {
     const incoming = new URLSearchParams(window.location.search).get('call');
     if (incoming) setJoinCode(incoming);
   }, []);
+  const toggleCamera = () => {
+    const next = !cameraOn;
+    cameraStreamRef.current?.getVideoTracks().forEach((track) => { track.enabled = next; });
+    setCameraOn(next);
+  };
   const toggleMic = () => {
     const next = !micOn;
     cameraStreamRef.current?.getAudioTracks().forEach((track) => { track.enabled = next; });
@@ -228,7 +244,7 @@ export default function LiveStudioPage() {
             </div>
             <div><p className="mb-2 text-xs font-medium uppercase tracking-wider text-zinc-400">Camera effects</p><div className="flex flex-wrap gap-2">{EFFECTS.map((item) => <button key={item.id} type="button" onClick={() => setEffect(item.id)} className={`rounded-lg border px-3 py-2 text-xs ${effect === item.id ? 'border-indigo-400 bg-indigo-500/15 text-white' : 'border-white/10 text-zinc-400 hover:bg-white/5'}`}>{item.label}</button>)}</div><p className="mt-2 text-xs text-zinc-500">These are real-time image adjustments, not AI identity or face replacement.</p></div>
             <div className="flex flex-wrap gap-2">
-              {callState === 'connected' || callState === 'calling' || callState === 'ringing' ? <><button onClick={toggleMic} className="inline-flex items-center gap-2 rounded-lg border border-white/10 px-4 py-2 text-sm text-white">{micOn ? <Mic className="h-4 w-4" /> : <MicOff className="h-4 w-4" />}{micOn ? 'Mute' : 'Unmute'}</button><button onClick={() => void endCall()} className="inline-flex items-center gap-2 rounded-lg bg-red-600 px-4 py-2 text-sm font-medium text-white"><PhoneOff className="h-4 w-4" />End call</button></> : <button onClick={() => void ensureCamera().catch((e) => setError(e.message))} className="inline-flex items-center gap-2 rounded-lg bg-white/10 px-4 py-2 text-sm text-white"><Camera className="h-4 w-4" />{cameraOn ? 'Camera ready' : 'Enable camera'}</button>}
+              {callState === 'connected' || callState === 'calling' || callState === 'ringing' ? <><button onClick={toggleMic} className="inline-flex items-center gap-2 rounded-lg border border-white/10 px-4 py-2 text-sm text-white">{micOn ? <Mic className="h-4 w-4" /> : <MicOff className="h-4 w-4" />}{micOn ? 'Mute' : 'Unmute'}</button><button onClick={toggleCamera} className="inline-flex items-center gap-2 rounded-lg border border-white/10 px-4 py-2 text-sm text-white">{cameraOn ? <Camera className="h-4 w-4" /> : <CameraOff className="h-4 w-4" />}{cameraOn ? 'Camera off' : 'Camera on'}</button><button onClick={() => void endCall()} className="inline-flex items-center gap-2 rounded-lg bg-red-600 px-4 py-2 text-sm font-medium text-white"><PhoneOff className="h-4 w-4" />End call</button></> : <button onClick={() => cameraOn ? toggleCamera() : void ensureCamera().catch((e) => setError(e.message))} className="inline-flex items-center gap-2 rounded-lg bg-white/10 px-4 py-2 text-sm text-white">{cameraOn ? <CameraOff className="h-4 w-4" /> : <Camera className="h-4 w-4" />}{cameraOn ? 'Disable camera' : 'Enable camera'}</button>}
             </div>
           </section>
           <section className="space-y-5 rounded-2xl border border-white/10 bg-[#11131C] p-5">
