@@ -1,11 +1,11 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { collection, deleteDoc, doc, getDocs, limit, orderBy, query, where } from 'firebase/firestore';
+import { collection, deleteDoc, doc, getDocs, limit, orderBy, query, where } from '@/lib/neon-store';
 import { Download, Search, Trash2 } from 'lucide-react';
-import { db } from '@/lib/firebase';
+import { db } from '@/lib/neon-store';
 import { formatBytes } from '@/lib/plans';
-import { OperationType, handleFirestoreError } from '@/lib/firestore-errors';
+import { OperationType, handleFirestoreError } from '@/lib/neon-store';
 import { useAuth } from '@/components/auth-provider';
 import { DashboardShell } from '@/components/dashboard-shell';
 import { SecureMedia } from '@/components/secure-media';
