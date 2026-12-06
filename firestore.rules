@@ -451,5 +451,69 @@ service cloud.firestore {
         && incoming().createdAt == request.time;
       allow update, delete: if false;
     }
+
+    match /calls/{callId} {
+      function isParticipant() {
+        return request.auth != null
+          && (resource.data.callerId == request.auth.uid || resource.data.calleeId == request.auth.uid);
+      }
+      allow create: if isVerified()
+        && incoming().keys().hasOnly(['callerId', 'calleeId', 'state', 'offer', 'answer', 'createdAt'])
+        && incoming().callerId == request.auth.uid
+        && incoming().calleeId is string
+        && incoming().calleeId.size() <= 128
+        && incoming().state == 'ringing'
+        && incoming().offer == null
+        && incoming().answer == null
+        && incoming().createdAt == request.time;
+      allow get: if isVerified()
+        && (isParticipant() || (resource.data.calleeId == '' && resource.data.state == 'ringing'));
+      allow list: if false;
+      allow update: if isVerified() && (
+        (
+          resource.data.callerId == request.auth.uid
+          && incoming().callerId == resource.data.callerId
+          && incoming().calleeId == resource.data.calleeId
+          && incoming().createdAt == resource.data.createdAt
+          && incoming().diff(resource.data).affectedKeys().hasOnly(['offer', 'state'])
+          && (
+            (resource.data.offer == null && incoming().offer is map && incoming().state == 'ringing')
+            || incoming().state == 'ended'
+          )
+        )
+        || (
+          (resource.data.calleeId == '' || resource.data.calleeId == request.auth.uid)
+          && incoming().callerId == resource.data.callerId
+          && incoming().calleeId == request.auth.uid
+          && incoming().createdAt == resource.data.createdAt
+          && incoming().diff(resource.data).affectedKeys().hasOnly(['calleeId', 'answer', 'state'])
+          && (
+            (resource.data.calleeId == '' && incoming().answer == null && incoming().state == 'connecting')
+            || (resource.data.calleeId == request.auth.uid && incoming().answer is map && incoming().state == 'connecting')
+            || incoming().state == 'ended'
+          )
+        )
+      );
+      allow delete: if false;
+
+      match /{candidateCollection}/{candidateId} {
+        function parentParticipant() {
+          return request.auth != null
+            && exists(/databases/$(database)/documents/calls/$(callId))
+            && (
+              get(/databases/$(database)/documents/calls/$(callId)).data.callerId == request.auth.uid
+              || get(/databases/$(database)/documents/calls/$(callId)).data.calleeId == request.auth.uid
+            );
+        }
+        allow get, list: if isVerified()
+          && parentParticipant()
+          && candidateCollection in ['callerCandidates', 'calleeCandidates'];
+        allow create: if isVerified()
+          && parentParticipant()
+          && candidateCollection in ['callerCandidates', 'calleeCandidates']
+          && request.resource.data.keys().hasOnly(['candidate', 'sdpMid', 'sdpMLineIndex', 'usernameFragment']);
+        allow update, delete: if false;
+      }
+    }
   }
 }
