@@ -101,7 +101,7 @@ export function onSnapshot(ref: Ref, next: (snapshot: any) => void, error?: (err
 }
 
 export enum OperationType { LIST = 'list', READ = 'read', WRITE = 'write', UPDATE = 'update', DELETE = 'delete' }
-export function handleFirestoreError(error: unknown, _operation: OperationType, path: string): never {
+export function handleStoreError(error: unknown, _operation: OperationType, path: string): never {
   console.error('Neon data operation failed:', path, error);
   throw error instanceof Error ? error : new Error('Unable to access application data.');
 }
