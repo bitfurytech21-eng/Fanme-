@@ -1,9 +1,9 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { collection, getDocs, limit, orderBy, query, where } from 'firebase/firestore';
-import { db } from '@/lib/firebase';
-import { OperationType, handleFirestoreError } from '@/lib/firestore-errors';
+import { collection, getDocs, limit, orderBy, query, where } from '@/lib/neon-store';
+import { db } from '@/lib/neon-store';
+import { OperationType, handleFirestoreError } from '@/lib/neon-store';
 import { useAuth } from '@/components/auth-provider';
 import { DashboardShell } from '@/components/dashboard-shell';
 import type { AnimationJobRecord, UsageLogRecord } from '@/lib/types';
