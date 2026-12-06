@@ -1,6 +1,5 @@
 import { NextResponse } from "next/server";
-import { and, asc, desc, eq, isNull, or } from "drizzle-orm";
-import { getTableColumns } from "drizzle-orm";
+import { and, asc, desc, eq, or, getTableColumns } from "drizzle-orm";
 import { verifyBearerToken } from "@/lib/auth-server";
 import {
   db, user, project, mediaAsset, animationJob, usageLog, pricingPlan, subscription,
@@ -105,15 +104,15 @@ export async function POST(req: Request) {
       if (name === "calls") conditions.push(or(eq(call.callerId, current.uid), eq(call.calleeId, current.uid)));
       for (const constraint of body.constraints || []) {
         if (constraint.kind === "where" && constraint.op === "==" && typeof constraint.field === "string") {
-          const column = getTableColumns(table)[constraint.field as keyof typeof table];
+          const column = (getTableColumns(table) as Record<string, any>)[constraint.field];
           if (column) conditions.push(eq(column as any, constraint.value));
         }
       }
       let statement: any = db.select().from(table);
       if (conditions.length) statement = statement.where(and(...conditions));
       const sort = (body.constraints || []).find((item: any) => item.kind === "orderBy");
-      if (sort && getTableColumns(table)[sort.field]) {
-        const col = getTableColumns(table)[sort.field];
+      if (sort && (getTableColumns(table) as Record<string, any>)[sort.field]) {
+        const col = (getTableColumns(table) as Record<string, any>)[sort.field];
         statement = statement.orderBy(sort.direction === "desc" ? desc(col) : asc(col));
       }
       const count = (body.constraints || []).find((item: any) => item.kind === "limit")?.count;
@@ -156,7 +155,8 @@ export async function POST(req: Request) {
       if (!existing) return NextResponse.json({ error: "Record not found." }, { status: 404 });
       if (OWNER_SCOPED.has(name) && existing.ownerId !== current.uid) return NextResponse.json({ error: "Access denied." }, { status: 403 });
       if (name === "calls") {
-        assertCallAccess(existing, current.uid);
+        const isClaimingInvite = !existing.calleeId && existing.state === "ringing" && body.data?.calleeId === current.uid;
+        assertCallAccess(existing, current.uid, isClaimingInvite);
         if (body.data?.calleeId && body.data.calleeId !== current.uid) return NextResponse.json({ error: "Invalid call participant." }, { status: 403 });
       }
       if (name === "users" && !admin) return NextResponse.json({ error: "Administrator privileges required." }, { status: 403 });
