@@ -135,6 +135,17 @@ export async function POST(req: Request) {
     }
 
     if (operation === "set") {
+      const existingRows = await db.select().from(table).where(eq(table.id, id)).limit(1);
+      const existing = existingRows[0];
+      if (OWNER_SCOPED.has(name) && existing && existing.ownerId !== current.uid) {
+        return NextResponse.json({ error: "Access denied." }, { status: 403 });
+      }
+      if (name === "calls" && existing) {
+        return NextResponse.json({ error: "Call invitation ID already exists." }, { status: 409 });
+      }
+      if (name === "abuse_reports" && existing && existing.reporterUid !== current.uid && !admin) {
+        return NextResponse.json({ error: "Access denied." }, { status: 403 });
+      }
       const input = normalizeDates(body.data && typeof body.data === "object" ? body.data : {});
       const columns = getTableColumns(table);
       const values: Record<string, any> = {};
