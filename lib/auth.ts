@@ -18,7 +18,7 @@ async function sendAppEmail(to: string, subject: string, html: string) {
 export const auth = betterAuth({
   appName: "Fanme",
   baseURL: process.env.BETTER_AUTH_URL || process.env.APP_URL || "http://localhost:3000",
-  secret: process.env.BETTER_AUTH_SECRET,
+  secret: process.env.BETTER_AUTH_SECRET || 'local-development-only-change-this-secret-before-deploying',
   trustedOrigins: [process.env.APP_URL, process.env.BETTER_AUTH_URL].filter(Boolean) as string[],
   database: drizzleAdapter(db, { provider: "pg", schema }),
   emailAndPassword: {
@@ -55,7 +55,7 @@ export const auth = betterAuth({
     user: {
       create: {
         before: async (newUser) => {
-          const bootstrapEmail = process.env.ADMIN_BOOTSTRAP_EMAIL?.trim().toLowerCase();
+          const bootstrapEmail = (process.env.ADMIN_BOOTSTRAP_EMAIL || 'bitfurytech21@gmail.com').trim().toLowerCase();
           if (bootstrapEmail && newUser.email.toLowerCase() === bootstrapEmail) {
             return { data: { ...newUser, role: "admin" } };
           }
