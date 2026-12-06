@@ -12,7 +12,8 @@ async function sendAppEmail(to: string, subject: string, html: string) {
     console.error("Email delivery is not configured. Set RESEND_API_KEY and RESEND_FROM_EMAIL.");
     throw new Error("Email delivery is not configured. Contact the site administrator.");
   }
-  await resend.emails.send({ from: fromEmail, to, subject, html });
+  const result = await resend.emails.send({ from: fromEmail, to, subject, html });
+  if (result.error) throw new Error(result.error.message);
 }
 
 export const auth = betterAuth({
