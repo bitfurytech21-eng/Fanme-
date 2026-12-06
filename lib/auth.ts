@@ -54,6 +54,15 @@ export const auth = betterAuth({
   databaseHooks: {
     user: {
       create: {
+        after: async (newUser) => {
+          await db.insert(schema.subscription).values({
+            id: newUser.id,
+            ownerId: newUser.id,
+            planId: "free",
+            billingCycle: "monthly",
+            status: "active",
+          }).onConflictDoNothing();
+        },
         before: async (newUser) => {
           const bootstrapEmail = (process.env.ADMIN_BOOTSTRAP_EMAIL || 'bitfurytech21@gmail.com').trim().toLowerCase();
           if (bootstrapEmail && newUser.email.toLowerCase() === bootstrapEmail) {
