@@ -53,16 +53,16 @@ export async function getDoc(ref: Ref) {
   const row = result.row;
   return { id: ref.path[ref.path.length - 1], exists: () => Boolean(row), data: () => row || undefined };
 }
-export async function setDoc(ref: Ref, data: Record<string, unknown>, options?: { merge?: boolean }) {
+export async function setDoc(ref: Ref, data: any, options?: { merge?: boolean }) {
   await request({ op: 'set', path: ref.path, data, merge: Boolean(options?.merge) });
 }
-export async function updateDoc(ref: Ref, data: Record<string, unknown>) {
+export async function updateDoc(ref: Ref, data: any) {
   await request({ op: 'update', path: ref.path, data });
 }
 export async function deleteDoc(ref: Ref) {
   await request({ op: 'delete', path: ref.path });
 }
-export async function addDoc(ref: Ref, data: Record<string, unknown>) {
+export async function addDoc(ref: Ref, data: any) {
   const id = makeId();
   await request({ op: 'set', path: [...ref.path, id], data: { ...data, id } });
   return { id };
