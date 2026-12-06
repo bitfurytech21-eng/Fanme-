@@ -41,3 +41,12 @@ python -m unittest discover -s tests -v
 - Animal animation is not included
 
 See [backend/DEPLOYMENT.md](./backend/DEPLOYMENT.md) for detailed setup and verification steps.
+
+
+## Live camera and calling MVP
+
+The `feature/realtime-camera-webrtc` branch adds browser-based camera looks and one-to-one WebRTC calling with Firestore signaling. It supports shareable call invitations, camera/microphone controls, and live canvas-based image adjustments. It does **not** yet provide AI face identity transformation, advanced face tracking, native mobile apps, or Windows/macOS virtual-camera drivers.
+
+Before testing calls, deploy the updated Firestore rules and configure a production TURN provider. See [docs/WEBRTC_CALLING_MVP.md](./docs/WEBRTC_CALLING_MVP.md) for deployment steps, environment variables, security notes, and acceptance tests.
+
+WhatsApp, Messenger, and Telegram can be used to share Fanme call links. Direct replacement of their built-in mobile-call cameras is not supported by their mobile APIs.

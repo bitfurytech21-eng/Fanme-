@@ -1,523 +1,258 @@
 'use client';
 
-import React, { useEffect, useRef, useState } from 'react';
-import { collection, doc, getDocs, limit, query, serverTimestamp, updateDoc, where } from 'firebase/firestore';
-import { AlertCircle, Camera, CameraOff, CheckCircle2, Cpu, Radio, Square } from 'lucide-react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { addDoc, collection, doc, getDoc, onSnapshot, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
+import { AlertCircle, Camera, CameraOff, Link2, Mic, MicOff, Phone, PhoneOff, Share2, Video } from 'lucide-react';
 import { db } from '@/lib/firebase';
-import { OperationType, handleFirestoreError } from '@/lib/firestore-errors';
 import { useAuth } from '@/components/auth-provider';
 import { DashboardShell } from '@/components/dashboard-shell';
-import { SecureMedia } from '@/components/secure-media';
-import type { InferenceServiceStatus, MediaAssetRecord } from '@/lib/types';
+
+type EffectId = 'natural' | 'bright' | 'vivid' | 'mono' | 'soft';
+const EFFECTS: { id: EffectId; label: string; filter: string }[] = [
+  { id: 'natural', label: 'Natural', filter: 'none' },
+  { id: 'bright', label: 'Bright', filter: 'brightness(1.12) contrast(1.04)' },
+  { id: 'vivid', label: 'Vivid', filter: 'saturate(1.35) contrast(1.08)' },
+  { id: 'mono', label: 'Mono', filter: 'grayscale(1)' },
+  { id: 'soft', label: 'Soft focus', filter: 'brightness(1.06) saturate(1.08)' },
+];
+const turnUrls = (process.env.NEXT_PUBLIC_TURN_URL || '').split(',').map((url) => url.trim()).filter(Boolean);
+const turnConfigured = turnUrls.length > 0 && Boolean(process.env.NEXT_PUBLIC_TURN_USERNAME) && Boolean(process.env.NEXT_PUBLIC_TURN_CREDENTIAL);
+const ICE_SERVERS: RTCConfiguration = {
+  iceServers: [
+    { urls: 'stun:stun.l.google.com:19302' },
+    ...(turnConfigured ? [{
+      urls: turnUrls,
+      username: process.env.NEXT_PUBLIC_TURN_USERNAME,
+      credential: process.env.NEXT_PUBLIC_TURN_CREDENTIAL,
+    }] : []),
+  ],
+};
 
 export default function LiveStudioPage() {
-  const { user, authReady, authFetch } = useAuth();
-  const videoRef = useRef<HTMLVideoElement | null>(null);
-  const captureCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const { user, authReady } = useAuth();
+  const cameraVideoRef = useRef<HTMLVideoElement | null>(null);
   const outputCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  const streamRef = useRef<MediaStream | null>(null);
-  const socketRef = useRef<WebSocket | null>(null);
-  const loopTimerRef = useRef<number | null>(null);
+  const remoteVideoRef = useRef<HTMLVideoElement | null>(null);
+  const cameraStreamRef = useRef<MediaStream | null>(null);
+  const outgoingStreamRef = useRef<MediaStream | null>(null);
+  const peerRef = useRef<RTCPeerConnection | null>(null);
+  const frameRef = useRef<number | null>(null);
+  const unsubsRef = useRef<Array<() => void>>([]);
+  const effectRef = useRef<EffectId>('natural');
+  const [cameraOn, setCameraOn] = useState(false);
+  const [micOn, setMicOn] = useState(true);
+  const [effect, setEffect] = useState<EffectId>('natural');
+  const [recipientUid, setRecipientUid] = useState('');
+  const [joinCode, setJoinCode] = useState('');
+  const [callId, setCallId] = useState('');
+  const [callState, setCallState] = useState<'idle' | 'calling' | 'ringing' | 'connected' | 'ended'>('idle');
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
 
-  const [cameraActive, setCameraActive] = useState(false);
-  const [cameraError, setCameraError] = useState('');
-  const [referenceAssets, setReferenceAssets] = useState<MediaAssetRecord[]>([]);
-  const [selectedAssetId, setSelectedAssetId] = useState('');
-  const [fusedAssetId, setFusedAssetId] = useState('');
-  const [fusing, setFusing] = useState(false);
-  const [targetFps, setTargetFps] = useState(30);
-  const [inferenceStatus, setInferenceStatus] = useState<InferenceServiceStatus | null>(null);
-  const [liveState, setLiveState] = useState<'idle' | 'connecting' | 'streaming' | 'error'>('idle');
-  const [sessionId, setSessionId] = useState('');
-  const [streamError, setStreamError] = useState('');
-  const [streamNotice, setStreamNotice] = useState('');
-  const [measuredLatencyMs, setMeasuredLatencyMs] = useState<number | null>(null);
-  const [measuredFps, setMeasuredFps] = useState<number | null>(null);
+  useEffect(() => { effectRef.current = effect; }, [effect]);
+  const stopMedia = useCallback(() => {
+    if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);
+    frameRef.current = null;
+    unsubsRef.current.forEach((unsubscribe) => unsubscribe());
+    unsubsRef.current = [];
+    peerRef.current?.close();
+    peerRef.current = null;
+    outgoingStreamRef.current?.getTracks().forEach((track) => track.stop());
+    outgoingStreamRef.current = null;
+    cameraStreamRef.current?.getTracks().forEach((track) => track.stop());
+    cameraStreamRef.current = null;
+    if (cameraVideoRef.current) cameraVideoRef.current.srcObject = null;
+    if (remoteVideoRef.current) remoteVideoRef.current.srcObject = null;
+    setCameraOn(false);
+    setMicOn(true);
+  }, []);
+  useEffect(() => () => stopMedia(), [stopMedia]);
 
-  const selectedAsset = referenceAssets.find((a) => a.id === selectedAssetId) || null;
-
-  useEffect(() => {
-    let active = true;
-    async function init() {
-      if (!authReady || !user) return;
-      try {
-        const [assetsSnap, statusRes] = await Promise.all([
-          getDocs(
-            query(
-              collection(db, 'media_assets'),
-              where('ownerId', '==', user.uid),
-              limit(50)
-            )
-          ).catch((err) => handleFirestoreError(err, OperationType.LIST, 'media_assets')),
-          fetch('/api/inference/status').then((r) => r.json() as Promise<InferenceServiceStatus>),
-        ]);
-        if (!active) return;
-        const portraits = assetsSnap.docs
-          .map((d) => d.data() as MediaAssetRecord)
-          .filter((a) => a.kind === 'reference_image');
-        setReferenceAssets(portraits);
-        if (portraits.length > 0) setSelectedAssetId(portraits[0].id);
-        setInferenceStatus(statusRes);
-      } catch (err) {
-        console.error('Live studio load error:', err);
-      }
+  const ensureCamera = useCallback(async () => {
+    if (!user || !user.emailVerified) throw new Error('Sign in with a verified email address to use live calls.');
+    if (cameraStreamRef.current && outgoingStreamRef.current) return outgoingStreamRef.current;
+    if (!navigator.mediaDevices?.getUserMedia) throw new Error('Camera access requires HTTPS and a supported browser.');
+    const raw = await navigator.mediaDevices.getUserMedia({ audio: true, video: { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } } });
+    cameraStreamRef.current = raw;
+    if (cameraVideoRef.current) {
+      cameraVideoRef.current.srcObject = raw;
+      await cameraVideoRef.current.play().catch(() => undefined);
     }
-    void init();
-    return () => {
-      active = false;
+    const canvas = outputCanvasRef.current;
+    if (!canvas) throw new Error('Camera output canvas is unavailable.');
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Unable to initialize camera effects.');
+    const draw = () => {
+      const video = cameraVideoRef.current;
+      if (video && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
+        ctx.save();
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        ctx.filter = EFFECTS.find((item) => item.id === effectRef.current)?.filter || 'none';
+        ctx.translate(canvas.width, 0);
+        ctx.scale(-1, 1);
+        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+        ctx.restore();
+      }
+      frameRef.current = requestAnimationFrame(draw);
     };
-  }, [authReady, user]);
+    draw();
+    const processed = canvas.captureStream(30);
+    raw.getAudioTracks().forEach((track) => processed.addTrack(track));
+    outgoingStreamRef.current = processed;
+    setCameraOn(true);
+    return processed;
+  }, [user]);
 
-  useEffect(() => {
-    return () => {
-      if (loopTimerRef.current) window.clearInterval(loopTimerRef.current);
-      if (streamRef.current) {
-        streamRef.current.getTracks().forEach((t) => t.stop());
-      }
-      if (socketRef.current) {
-        socketRef.current.close();
+  const createPeer = useCallback(async (stream: MediaStream) => {
+    const peer = new RTCPeerConnection(ICE_SERVERS);
+    peerRef.current = peer;
+    stream.getTracks().forEach((track) => peer.addTrack(track, stream));
+    peer.ontrack = (event) => {
+      if (remoteVideoRef.current) {
+        remoteVideoRef.current.srcObject = event.streams[0] || new MediaStream([event.track]);
+        void remoteVideoRef.current.play().catch(() => undefined);
       }
     };
+    peer.onconnectionstatechange = () => {
+      if (peer.connectionState === 'connected') setCallState('connected');
+      if (peer.connectionState === 'failed') setError('The call failed to connect. A TURN relay server may be required for this network.');
+    };
+    return peer;
   }, []);
 
-  async function handleEnableCamera() {
-    setCameraError('');
+  const startCall = async () => {
+    setError(''); setNotice('');
     try {
-      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-        throw new Error('Browser camera capture API is unavailable in this context.');
-      }
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: { width: { ideal: 512 }, height: { ideal: 512 }, frameRate: { ideal: targetFps } },
-        audio: false,
-      });
-      streamRef.current = stream;
-      if (videoRef.current) {
-        videoRef.current.srcObject = stream;
-      }
-      setCameraActive(true);
-    } catch (err) {
-      setCameraError(
-        err instanceof Error
-          ? err.message
-          : 'Camera permission denied. Allow webcam access in browser settings.'
-      );
-    }
-  }
-
-  function handleStopCamera() {
-    if (streamRef.current) {
-      streamRef.current.getTracks().forEach((t) => t.stop());
-      streamRef.current = null;
-    }
-    if (videoRef.current) {
-      videoRef.current.srcObject = null;
-    }
-    setCameraActive(false);
-    if (liveState === 'streaming') {
-      void handleStopLiveStream();
-    }
-  }
-
-  async function handleFusePortrait() {
-    if (!selectedAsset) return;
-    setStreamError('');
-    setStreamNotice('');
-    setFusing(true);
-    try {
-      const res = await authFetch('/api/inference/fuse', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          projectId: selectedAsset.projectId,
-          storageKey: selectedAsset.storageKey,
-          mimeType: selectedAsset.mimeType,
-          filename: selectedAsset.filename,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || 'Reference fusion unavailable.');
-      }
-      await updateDoc(doc(db, 'projects', selectedAsset.projectId), {
-        referenceFused: true,
-        fusedAt: serverTimestamp(),
-        status: 'reference_fused',
-        updatedAt: serverTimestamp(),
-      });
-      setFusedAssetId(selectedAsset.id);
-      setStreamNotice('Reference portrait fused into GPU memory for live streaming.');
-    } catch (err) {
-      setStreamError(err instanceof Error ? err.message : 'Reference fusion failed.');
-    } finally {
-      setFusing(false);
-    }
-  }
-
-  async function handleStartLiveStream() {
-    setStreamError('');
-    setStreamNotice('');
-    if (!cameraActive) {
-      setStreamError('Enable your webcam feed before starting live portrait streaming.');
-      return;
-    }
-    if (!selectedAsset) {
-      setStreamError('Select a reference portrait from your library first.');
-      return;
-    }
-    if (!inferenceStatus?.configured || !inferenceStatus.liveStreamingSupported) {
-      setStreamError(
-        'Live streaming is not configured: connect a CUDA-enabled PersonaLive FastAPI worker via PERSONALIVE_API_URL.'
-      );
-      return;
-    }
-
-    setLiveState('connecting');
-    const started = Date.now();
-    try {
-      const res = await authFetch('/api/inference/live-session', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          projectId: selectedAsset.projectId,
-          referenceStorageKey: selectedAsset.storageKey,
-          targetFps,
-          action: 'start',
-        }),
-      });
-      const data = (await res.json()) as {
-        error?: string;
-        session_id?: string;
-        ws_url?: string;
+      const stream = await ensureCamera();
+      const peer = await createPeer(stream);
+      const callRef = doc(collection(db, 'calls'));
+      await setDoc(callRef, { callerId: user!.uid, calleeId: recipientUid.trim(), state: 'ringing', offer: null, answer: null, createdAt: serverTimestamp() });
+      setCallId(callRef.id);
+      setCallState('calling');
+      peer.onicecandidate = async (event) => {
+        if (event.candidate) await addDoc(collection(db, 'calls', callRef.id, 'callerCandidates'), event.candidate.toJSON());
       };
-      if (!res.ok) {
-        throw new Error(data.error || 'Unable to initialize live streaming session.');
-      }
-      setMeasuredLatencyMs(Date.now() - started);
-      setSessionId(data.session_id || '');
-
-      if (data.ws_url) {
-        const ws = new WebSocket(data.ws_url);
-        ws.binaryType = 'arraybuffer';
-        socketRef.current = ws;
-        let lastFrameSentAt = Date.now();
-        let frameCounter = 0;
-        let fpsWindowStart = Date.now();
-
-        ws.onopen = () => {
-          setLiveState('streaming');
-          const intervalMs = Math.max(16, Math.round(1000 / targetFps));
-          loopTimerRef.current = window.setInterval(() => {
-            const vid = videoRef.current;
-            const cap = captureCanvasRef.current;
-            if (!vid || !cap || ws.readyState !== WebSocket.OPEN) return;
-            const ctx = cap.getContext('2d');
-            if (!ctx) return;
-            ctx.drawImage(vid, 0, 0, cap.width, cap.height);
-            cap.toBlob(
-              (blob) => {
-                if (blob && ws.readyState === WebSocket.OPEN) {
-                  lastFrameSentAt = Date.now();
-                  ws.send(blob);
-                }
-              },
-              'image/jpeg',
-              0.8
-            );
-          }, intervalMs);
-        };
-
-        ws.onmessage = async (event) => {
-          if (event.data instanceof ArrayBuffer) {
-            setMeasuredLatencyMs(Date.now() - lastFrameSentAt);
-            frameCounter += 1;
-            const elapsed = Date.now() - fpsWindowStart;
-            if (elapsed >= 1000) {
-              setMeasuredFps(Math.round((frameCounter * 1000) / elapsed));
-              frameCounter = 0;
-              fpsWindowStart = Date.now();
-            }
-            const blob = new Blob([event.data], { type: 'image/jpeg' });
-            const bitmap = await createImageBitmap(blob);
-            const outCanvas = outputCanvasRef.current;
-            if (outCanvas) {
-              const ctx = outCanvas.getContext('2d');
-              if (ctx) {
-                ctx.drawImage(bitmap, 0, 0, outCanvas.width, outCanvas.height);
-              }
-            }
-            bitmap.close();
-          }
-        };
-
-        ws.onerror = () => {
-          setLiveState('error');
-          setStreamError('Live inference WebSocket connection failed.');
-        };
-
-        ws.onclose = () => {
-          if (loopTimerRef.current) {
-            window.clearInterval(loopTimerRef.current);
-            loopTimerRef.current = null;
-          }
-        };
-      } else {
-        setLiveState('streaming');
-      }
-    } catch (err) {
-      setLiveState('error');
-      setStreamError(err instanceof Error ? err.message : 'Live stream connection failed.');
-    }
-  }
-
-  async function handleStopLiveStream() {
-    if (loopTimerRef.current) {
-      window.clearInterval(loopTimerRef.current);
-      loopTimerRef.current = null;
-    }
-    if (socketRef.current) {
-      socketRef.current.close();
-      socketRef.current = null;
-    }
-    if (sessionId && selectedAsset) {
-      try {
-        await authFetch('/api/inference/live-session', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            projectId: selectedAsset.projectId,
-            action: 'stop',
-            sessionId,
-          }),
+      const offer = await peer.createOffer();
+      await peer.setLocalDescription(offer);
+      await updateDoc(callRef, { offer: { type: offer.type, sdp: offer.sdp } });
+      const answerUnsub = onSnapshot(callRef, async (snapshot) => {
+        const data = snapshot.data();
+        if (data?.answer && peer.signalingState === 'have-local-offer') {
+          await peer.setRemoteDescription(new RTCSessionDescription(data.answer as RTCSessionDescriptionInit));
+          setCallState('ringing');
+        }
+        if (data?.state === 'ended') setCallState('ended');
+      });
+      const candidatesUnsub = onSnapshot(collection(db, 'calls', callRef.id, 'calleeCandidates'), (snapshot) => {
+        snapshot.docChanges().forEach((change) => {
+          if (change.type === 'added') void peer.addIceCandidate(new RTCIceCandidate(change.doc.data() as RTCIceCandidateInit)).catch(() => undefined);
         });
-      } catch {
-        // Ignore stop errors
-      }
+      });
+      unsubsRef.current.push(answerUnsub, candidatesUnsub);
+      setNotice('Call invitation created. Share the call link with the other participant.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to start the call.');
+      stopMedia();
     }
-    setSessionId('');
-    setMeasuredFps(null);
-    setLiveState('idle');
-  }
+  };
+
+  const joinCall = async () => {
+    setError(''); setNotice('');
+    const id = joinCode.trim();
+    if (!/^[A-Za-z0-9_-]{10,128}$/.test(id)) { setError('Enter a valid Fanme call ID.'); return; }
+    try {
+      const callRef = doc(db, 'calls', id);
+      const snapshot = await getDoc(callRef);
+      if (!snapshot.exists()) throw new Error('This call invitation was not found.');
+      const data = snapshot.data();
+      if (!data.offer || data.state === 'ended') throw new Error('This call is no longer available.');
+      if (data.callerId === user?.uid) throw new Error('Open the invitation on another account to join your own call.');
+      if (data.calleeId && data.calleeId !== user?.uid) throw new Error('This invitation is addressed to another account.');
+      const stream = await ensureCamera();
+      await updateDoc(callRef, { calleeId: user!.uid, state: 'connecting' });
+      const peer = await createPeer(stream);
+      peer.onicecandidate = async (event) => {
+        if (event.candidate) await addDoc(collection(db, 'calls', id, 'calleeCandidates'), event.candidate.toJSON());
+      };
+      await peer.setRemoteDescription(new RTCSessionDescription(data.offer as RTCSessionDescriptionInit));
+      const answer = await peer.createAnswer();
+      await peer.setLocalDescription(answer);
+      await updateDoc(callRef, { answer: { type: answer.type, sdp: answer.sdp }, state: 'connecting' });
+      const candidatesUnsub = onSnapshot(collection(db, 'calls', id, 'callerCandidates'), (candidateSnapshot) => {
+        candidateSnapshot.docChanges().forEach((change) => {
+          if (change.type === 'added') void peer.addIceCandidate(new RTCIceCandidate(change.doc.data() as RTCIceCandidateInit)).catch(() => undefined);
+        });
+      });
+      const callUnsub = onSnapshot(callRef, (callSnapshot) => {
+        if (callSnapshot.data()?.state === 'ended') setCallState('ended');
+      });
+      unsubsRef.current.push(candidatesUnsub, callUnsub);
+      setCallId(id);
+      setCallState('calling');
+      setNotice('Joining Fanme call…');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to join this call.');
+      stopMedia();
+    }
+  };
+
+  const endCall = async () => {
+    if (callId) {
+      try { await updateDoc(doc(db, 'calls', callId), { state: 'ended' }); } catch { /* already closed */ }
+    }
+    stopMedia();
+    setCallState('ended');
+    setNotice('Call ended. Your camera and microphone have been stopped.');
+  };
+  const shareCall = async () => {
+    if (!callId) return;
+    const url = `${window.location.origin}/dashboard/live?call=${callId}`;
+    try {
+      if (navigator.share) await navigator.share({ title: 'Join my Fanme call', text: 'Join me on Fanme', url });
+      else { await navigator.clipboard.writeText(url); setNotice('Call invitation link copied.'); }
+    } catch { /* sharing cancelled */ }
+  };
+  useEffect(() => {
+    const incoming = new URLSearchParams(window.location.search).get('call');
+    if (incoming) setJoinCode(incoming);
+  }, []);
+  const toggleCamera = () => {
+    const next = !cameraOn;
+    cameraStreamRef.current?.getVideoTracks().forEach((track) => { track.enabled = next; });
+    setCameraOn(next);
+  };
+  const toggleMic = () => {
+    const next = !micOn;
+    cameraStreamRef.current?.getAudioTracks().forEach((track) => { track.enabled = next; });
+    setMicOn(next);
+  };
 
   return (
     <DashboardShell title="Live Studio">
-      <div className="space-y-6">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div>
-            <h1 className="font-display text-2xl font-semibold text-white">
-              Live Portrait Studio
-            </h1>
-            <p className="text-sm text-zinc-400">
-              Drive a fused reference portrait directly from your live camera feed.
-            </p>
-          </div>
-          <div className="flex items-center gap-3 text-xs font-mono">
-            <span className="text-zinc-400">Target FPS:</span>
-            <select
-              aria-label="Target FPS"
-              value={targetFps}
-              onChange={(e) => setTargetFps(Number(e.target.value))}
-              className="px-3 py-1.5 rounded-lg bg-[#11131C] border border-white/10 text-white"
-            >
-              <option value={15}>15 FPS</option>
-              <option value={24}>24 FPS</option>
-              <option value={30}>30 FPS</option>
-              <option value={60}>60 FPS</option>
-            </select>
-          </div>
-        </div>
-
-        {/* GPU Readiness Banner */}
-        {inferenceStatus && (!inferenceStatus.configured || !inferenceStatus.liveStreamingSupported) && (
-          <div className="p-4 rounded-xl border border-amber-500/30 bg-amber-500/10 flex items-start gap-3">
-            <Cpu className="w-4 h-4 text-amber-300 mt-0.5 shrink-0" />
-            <div className="space-y-1 text-xs">
-              <p className="font-medium text-amber-200">
-                Real-Time GPU Streaming: Not Configured
-              </p>
-              <p className="text-zinc-300 leading-relaxed">
-                Live portrait synthesis requires a running CUDA PersonaLive FastAPI WebSocket worker (PERSONALIVE_API_URL). Camera preview and portrait selection remain active, and live animation is never simulated with prerecorded video.
-              </p>
+      <div className="mx-auto max-w-6xl space-y-6">
+        <header className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
+          <div><p className="text-xs uppercase tracking-[0.2em] text-indigo-300">Fanme Live</p><h1 className="text-2xl font-semibold text-white">Live camera & calls</h1><p className="mt-1 text-sm text-zinc-400">Apply camera looks and connect face-to-face with another Fanme user.</p></div>
+          <span className="rounded-full border border-white/10 px-3 py-1 text-xs text-zinc-300">{callState === 'connected' ? 'Connected' : callState === 'calling' || callState === 'ringing' ? 'Call in progress' : 'Ready'}</span>
+        </header>
+        {error && <div role="alert" className="flex items-start gap-2 rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-200"><AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />{error}</div>}
+        {notice && <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/5 p-3 text-sm text-emerald-200">{notice}</div>}
+        <div className="grid gap-5 lg:grid-cols-[1.5fr_1fr]">
+          <section className="space-y-4 rounded-2xl border border-white/10 bg-[#11131C] p-4">
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div><div className="mb-2 flex items-center justify-between text-xs text-zinc-400"><span>Your camera</span><span>{cameraOn ? 'Live' : 'Off'}</span></div><div className="relative aspect-video overflow-hidden rounded-xl bg-black"><video ref={cameraVideoRef} autoPlay muted playsInline className="hidden" /><canvas ref={outputCanvasRef} width={1280} height={720} className="h-full w-full object-cover" />{!cameraOn && <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-sm text-zinc-500"><CameraOff className="h-7 w-7" />Camera preview appears here</div>}</div></div>
+              <div><div className="mb-2 flex items-center justify-between text-xs text-zinc-400"><span>Other participant</span><span>{callState === 'connected' ? 'Connected' : 'Waiting'}</span></div><div className="relative aspect-video overflow-hidden rounded-xl bg-black"><video ref={remoteVideoRef} autoPlay playsInline className="h-full w-full object-cover" />{callState !== 'connected' && <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-sm text-zinc-500"><Video className="h-7 w-7" />Remote video appears when connected</div>}</div></div>
             </div>
-          </div>
-        )}
-
-        {(cameraError || streamError) && (
-          <div className="p-4 rounded-xl border border-red-500/30 bg-red-500/10 flex items-center gap-2.5 text-xs text-red-300">
-            <AlertCircle className="w-4 h-4 shrink-0" />
-            <span>{cameraError || streamError}</span>
-          </div>
-        )}
-
-        {streamNotice && (
-          <div className="p-4 rounded-xl border border-emerald-500/30 bg-emerald-500/10 flex items-center gap-2.5 text-xs text-emerald-300">
-            <CheckCircle2 className="w-4 h-4 shrink-0" />
-            <span>{streamNotice}</span>
-          </div>
-        )}
-
-        <canvas ref={captureCanvasRef} width={512} height={512} className="hidden" />
-
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          {/* Webcam Capture */}
-          <div className="p-6 rounded-xl border border-white/10 bg-[#11131C] space-y-4">
-            <div className="flex items-center justify-between">
-              <h2 className="font-display text-base font-semibold text-white">1. Webcam Input</h2>
-              <span className="text-xs text-zinc-400">
-                {cameraActive ? 'Camera Active' : 'Camera Off'}
-              </span>
+            <div><p className="mb-2 text-xs font-medium uppercase tracking-wider text-zinc-400">Camera effects</p><div className="flex flex-wrap gap-2">{EFFECTS.map((item) => <button key={item.id} type="button" onClick={() => setEffect(item.id)} className={`rounded-lg border px-3 py-2 text-xs ${effect === item.id ? 'border-indigo-400 bg-indigo-500/15 text-white' : 'border-white/10 text-zinc-400 hover:bg-white/5'}`}>{item.label}</button>)}</div><p className="mt-2 text-xs text-zinc-500">These are real-time image adjustments, not AI identity or face replacement.</p></div>
+            <div className="flex flex-wrap gap-2">
+              {callState === 'connected' || callState === 'calling' || callState === 'ringing' ? <><button onClick={toggleMic} className="inline-flex items-center gap-2 rounded-lg border border-white/10 px-4 py-2 text-sm text-white">{micOn ? <Mic className="h-4 w-4" /> : <MicOff className="h-4 w-4" />}{micOn ? 'Mute' : 'Unmute'}</button><button onClick={toggleCamera} className="inline-flex items-center gap-2 rounded-lg border border-white/10 px-4 py-2 text-sm text-white">{cameraOn ? <Camera className="h-4 w-4" /> : <CameraOff className="h-4 w-4" />}{cameraOn ? 'Camera off' : 'Camera on'}</button><button onClick={() => void endCall()} className="inline-flex items-center gap-2 rounded-lg bg-red-600 px-4 py-2 text-sm font-medium text-white"><PhoneOff className="h-4 w-4" />End call</button></> : <button onClick={() => cameraOn ? toggleCamera() : void ensureCamera().catch((e) => setError(e.message))} className="inline-flex items-center gap-2 rounded-lg bg-white/10 px-4 py-2 text-sm text-white">{cameraOn ? <CameraOff className="h-4 w-4" /> : <Camera className="h-4 w-4" />}{cameraOn ? 'Disable camera' : 'Enable camera'}</button>}
             </div>
-
-            <div className="aspect-[4/3] w-full rounded-lg overflow-hidden border border-white/10 bg-black flex items-center justify-center relative">
-              <video
-                ref={videoRef}
-                autoPlay
-                muted
-                playsInline
-                className={`w-full h-full object-cover ${cameraActive ? 'block' : 'hidden'}`}
-              />
-              {!cameraActive && (
-                <div className="text-center p-4 space-y-2">
-                  <CameraOff className="w-6 h-6 text-zinc-500 mx-auto" />
-                  <p className="text-xs text-zinc-400">Grant camera access to capture driving motion</p>
-                </div>
-              )}
-            </div>
-
-            <button
-              type="button"
-              onClick={cameraActive ? handleStopCamera : () => void handleEnableCamera()}
-              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-medium bg-white/10 hover:bg-white/15 text-white rounded-lg"
-            >
-              {cameraActive ? (
-                <>
-                  <CameraOff className="w-3.5 h-3.5" /> Disable Camera
-                </>
-              ) : (
-                <>
-                  <Camera className="w-3.5 h-3.5" /> Enable Camera
-                </>
-              )}
-            </button>
-          </div>
-
-          {/* Reference Portrait Selection & Fusion */}
-          <div className="p-6 rounded-xl border border-white/10 bg-[#11131C] space-y-4 flex flex-col justify-between">
-            <div className="space-y-4">
-              <div className="flex items-center justify-between">
-                <h2 className="font-display text-base font-semibold text-white">
-                  2. Reference Portrait
-                </h2>
-                <span className="text-xs text-zinc-400">
-                  {fusedAssetId && fusedAssetId === selectedAssetId ? 'Fused' : 'Ready'}
-                </span>
-              </div>
-
-              <select
-                aria-label="Select reference portrait"
-                value={selectedAssetId}
-                onChange={(e) => setSelectedAssetId(e.target.value)}
-                className="w-full px-3 py-2 text-xs rounded-lg bg-[#09090D] border border-white/10 text-white"
-              >
-                {referenceAssets.length === 0 ? (
-                  <option value="">No uploaded portraits found</option>
-                ) : (
-                  referenceAssets.map((a) => (
-                    <option key={a.id} value={a.id}>
-                      {a.filename}
-                    </option>
-                  ))
-                )}
-              </select>
-
-              <div className="aspect-[4/3] w-full rounded-lg overflow-hidden border border-white/10 bg-[#09090D]">
-                {selectedAsset ? (
-                  <SecureMedia
-                    storageKey={selectedAsset.storageKey}
-                    mimeType={selectedAsset.mimeType}
-                    kind="image"
-                    alt={selectedAsset.filename}
-                  />
-                ) : (
-                  <div className="w-full h-full flex items-center justify-center p-4 text-xs text-zinc-500 text-center">
-                    Upload a portrait in Animation Studio to drive it live here.
-                  </div>
-                )}
-              </div>
-            </div>
-
-            <button
-              type="button"
-              disabled={!selectedAsset || fusing}
-              onClick={() => void handleFusePortrait()}
-              className="w-full px-4 py-2.5 text-xs font-medium border border-white/15 hover:bg-white/5 disabled:opacity-40 text-white rounded-lg"
-            >
-              {fusing ? 'Fusing Portrait...' : 'Fuse Selected Portrait'}
-            </button>
-          </div>
-
-          {/* Live Output & Telemetry */}
-          <div className="p-6 rounded-xl border border-white/10 bg-[#11131C] space-y-4 flex flex-col justify-between">
-            <div className="space-y-4">
-              <div className="flex items-center justify-between">
-                <h2 className="font-display text-base font-semibold text-white">
-                  3. Live Output Stream
-                </h2>
-                <span className="text-xs font-mono text-zinc-400 capitalize">{liveState}</span>
-              </div>
-
-              <div className="aspect-[4/3] w-full rounded-lg border border-white/10 bg-[#09090D] flex flex-col items-center justify-center relative overflow-hidden">
-                <canvas
-                  ref={outputCanvasRef}
-                  width={512}
-                  height={512}
-                  className={`w-full h-full object-cover ${liveState === 'streaming' ? 'block' : 'hidden'}`}
-                />
-                {liveState !== 'streaming' && (
-                  <div className="p-6 text-center space-y-2">
-                    <Radio className="w-6 h-6 text-zinc-500 mx-auto" />
-                    <p className="text-xs text-zinc-400">
-                      Live output canvas connects via WebSocket when the PersonaLive GPU worker is active.
-                    </p>
-                  </div>
-                )}
-              </div>
-
-              <div className="grid grid-cols-2 gap-3 text-xs">
-                <div className="p-3 rounded-lg bg-[#09090D] border border-white/10">
-                  <p className="text-zinc-500">Stream FPS</p>
-                  <p className="font-mono tabular-nums text-white mt-0.5">
-                    {measuredFps !== null ? `${measuredFps} FPS` : `${targetFps} FPS target`}
-                  </p>
-                </div>
-                <div className="p-3 rounded-lg bg-[#09090D] border border-white/10">
-                  <p className="text-zinc-500">Frame Latency</p>
-                  <p className="font-mono tabular-nums text-white mt-0.5">
-                    {measuredLatencyMs !== null ? `${measuredLatencyMs} ms` : '—'}
-                  </p>
-                </div>
-              </div>
-            </div>
-
-            {liveState === 'streaming' ? (
-              <button
-                type="button"
-                onClick={() => void handleStopLiveStream()}
-                className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-medium bg-red-600 hover:bg-red-500 text-white rounded-lg"
-              >
-                <Square className="w-3.5 h-3.5" />
-                Stop Live Animation
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => void handleStartLiveStream()}
-                className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-medium bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg"
-              >
-                <Radio className="w-3.5 h-3.5" />
-                Start Live Animation
-              </button>
-            )}
-          </div>
+          </section>
+          <section className="space-y-5 rounded-2xl border border-white/10 bg-[#11131C] p-5">
+            <div><h2 className="font-semibold text-white">Start a call</h2><p className="mt-1 text-xs text-zinc-400">Create an invitation and share it with another Fanme user.</p><label className="mt-4 block text-xs text-zinc-400">Recipient user ID (optional)</label><input value={recipientUid} onChange={(e) => setRecipientUid(e.target.value)} placeholder="Leave blank for a shareable invite" className="mt-1 w-full rounded-lg border border-white/10 bg-black/30 px-3 py-2.5 text-sm text-white outline-none focus:border-indigo-400" /><button onClick={() => void startCall()} disabled={!authReady || !user || callState === 'calling' || callState === 'connected'} className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-lg bg-indigo-600 px-4 py-3 text-sm font-medium text-white disabled:opacity-40"><Phone className="h-4 w-4" />Create call invitation</button></div>
+            {callId && <div className="rounded-xl border border-white/10 bg-black/20 p-3"><p className="text-xs text-zinc-400">Current call ID</p><p className="mt-1 break-all font-mono text-xs text-white">{callId}</p><button onClick={() => void shareCall()} className="mt-3 inline-flex items-center gap-2 text-xs text-indigo-300"><Share2 className="h-4 w-4" />Share invitation link</button></div>}
+            <div className="border-t border-white/10 pt-4"><h2 className="font-semibold text-white">Join a call</h2><label className="mt-3 block text-xs text-zinc-400">Fanme call ID</label><input value={joinCode} onChange={(e) => setJoinCode(e.target.value)} placeholder="Paste a call ID or open an invite link" className="mt-1 w-full rounded-lg border border-white/10 bg-black/30 px-3 py-2.5 text-sm text-white outline-none focus:border-indigo-400" /><button onClick={() => void joinCall()} disabled={!authReady || !user || callState === 'calling' || callState === 'connected'} className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-lg border border-white/15 px-4 py-3 text-sm text-white hover:bg-white/5 disabled:opacity-40"><Link2 className="h-4 w-4" />Join call</button></div>
+            <p className="text-xs leading-relaxed text-zinc-500">Share Fanme invitations through WhatsApp, Messenger or Telegram. Replacing their internal mobile-call cameras is not supported. Desktop virtual-camera drivers and native mobile apps remain separate releases.</p>
+          </section>
         </div>
       </div>
     </DashboardShell>
