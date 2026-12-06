@@ -1,633 +1,101 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
-import {
-  collection,
-  doc,
-  getDocs,
-  limit,
-  orderBy,
-  query,
-  serverTimestamp,
-  setDoc,
-  updateDoc,
-} from 'firebase/firestore';
-import { Activity, Cpu, HardDrive, RefreshCw, Shield, ShieldAlert, Users } from 'lucide-react';
-import { db } from '@/lib/firebase';
-import { DEFAULT_PRICING_PLANS, formatBytes, generateSafeId } from '@/lib/plans';
-import { OperationType, handleFirestoreError } from '@/lib/firestore-errors';
+import { Activity, Cpu, HardDrive, RefreshCw, Shield, Users } from 'lucide-react';
 import { useAuth } from '@/components/auth-provider';
 import { DashboardShell } from '@/components/dashboard-shell';
-import type {
-  AbuseReportRecord,
-  AnimationJobRecord,
-  InferenceServiceStatus,
-  PlatformSettingsRecord,
-  PricingPlanRecord,
-  UserProfile,
-} from '@/lib/types';
+import { DEFAULT_PRICING_PLANS, formatBytes } from '@/lib/plans';
+import type { AbuseReportRecord, AnimationJobRecord, InferenceServiceStatus, PlatformSettingsRecord, PricingPlanRecord, UserProfile } from '@/lib/types';
+
+type AdminData = {
+  users: UserProfile[];
+  jobs: AnimationJobRecord[];
+  plans: PricingPlanRecord[];
+  reports: AbuseReportRecord[];
+  inquiries: Array<{ id: string; name: string; email: string; subject: string; message: string }>;
+  activities: Array<{ id: string; action: string; summary: string }>;
+  settings: PlatformSettingsRecord;
+};
 
 export default function AdminConsolePage() {
   const { user, authReady, isAdmin, authFetch } = useAuth();
-  const [users, setUsers] = useState<UserProfile[]>([]);
-  const [jobs, setJobs] = useState<AnimationJobRecord[]>([]);
+  const [data, setData] = useState<AdminData>({
+    users: [], jobs: [], plans: DEFAULT_PRICING_PLANS, reports: [], inquiries: [], activities: [],
+    settings: { id: 'global', maintenanceMode: false, allowNewRegistrations: true, defaultTrialCredits: 50, maxUploadMb: 100, retentionDays: 14 },
+  });
   const [jobFilter, setJobFilter] = useState<'all' | 'failed' | 'processing'>('all');
-  const [plans, setPlans] = useState<PricingPlanRecord[]>(DEFAULT_PRICING_PLANS);
-  const [reports, setReports] = useState<AbuseReportRecord[]>([]);
-  const [inquiries, setInquiries] = useState<
-    Array<{ id: string; name: string; email: string; subject: string; message: string }>
-  >([]);
-  const [activities, setActivities] = useState<Array<{ id: string; action: string; summary: string }>>([]);
   const [gpuStatus, setGpuStatus] = useState<InferenceServiceStatus | null>(null);
   const [globalStorage, setGlobalStorage] = useState<{ totalBytes: number; fileCount: number } | null>(null);
-  const [settings, setSettings] = useState<PlatformSettingsRecord>({
-    id: 'global',
-    maintenanceMode: false,
-    allowNewRegistrations: true,
-    defaultTrialCredits: 50,
-    maxUploadMb: 100,
-    retentionDays: 14,
-  });
   const [notice, setNotice] = useState('');
   const [loading, setLoading] = useState(true);
 
-  const logActivity = useCallback(
-    async (action: string, targetType: string, targetId: string, summary: string) => {
-      if (!user) return;
-      const id = generateSafeId('act');
-      await setDoc(doc(db, 'system_activity', id), {
-        id,
-        actorUid: user.uid,
-        action,
-        targetType,
-        targetId,
-        summary,
-        createdAt: serverTimestamp(),
-      });
-    },
-    [user]
-  );
+  const postAction = useCallback(async (payload: Record<string, unknown>) => {
+    const response = await authFetch('/api/admin', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || 'Administrator request failed.');
+    return result;
+  }, [authFetch]);
 
   const loadAdminData = useCallback(async () => {
-    if (!authReady || !user || !isAdmin) {
-      setLoading(false);
-      return;
-    }
+    if (!authReady || !user || !isAdmin) { setLoading(false); return; }
     setLoading(true);
     try {
-      const [
-        usersSnap,
-        jobsSnap,
-        plansSnap,
-        reportsSnap,
-        inqSnap,
-        actSnap,
-        settingsSnap,
-        gpuRes,
-        storageRes,
-      ] = await Promise.all([
-        getDocs(query(collection(db, 'users'), limit(50))).catch((e) =>
-          handleFirestoreError(e, OperationType.LIST, 'users')
-        ),
-        getDocs(query(collection(db, 'jobs'), orderBy('updatedAt', 'desc'), limit(50))).catch((e) =>
-          handleFirestoreError(e, OperationType.LIST, 'jobs')
-        ),
-        getDocs(collection(db, 'plans')),
-        getDocs(query(collection(db, 'abuse_reports'), orderBy('createdAt', 'desc'), limit(30))),
-        getDocs(query(collection(db, 'contact_inquiries'), orderBy('createdAt', 'desc'), limit(30))),
-        getDocs(query(collection(db, 'system_activity'), orderBy('createdAt', 'desc'), limit(30))),
-        getDocs(collection(db, 'platform_settings')),
-        fetch('/api/inference/status').then((r) => r.json() as Promise<InferenceServiceStatus>),
+      const [response, gpu, storage] = await Promise.all([
+        authFetch('/api/admin'), fetch('/api/inference/status').then((r) => r.json()),
         authFetch('/api/media/usage?scope=global').then((r) => r.json()),
       ]);
-
-      setUsers(usersSnap.docs.map((d) => d.data() as UserProfile));
-      setJobs(jobsSnap.docs.map((d) => d.data() as AnimationJobRecord));
-      if (!plansSnap.empty) {
-        setPlans(plansSnap.docs.map((d) => d.data() as PricingPlanRecord));
-      }
-      setReports(reportsSnap.docs.map((d) => d.data() as AbuseReportRecord));
-      setInquiries(
-        inqSnap.docs.map(
-          (d) => d.data() as { id: string; name: string; email: string; subject: string; message: string }
-        )
-      );
-      setActivities(
-        actSnap.docs.map((d) => d.data() as { id: string; action: string; summary: string })
-      );
-      if (!settingsSnap.empty) {
-        setSettings(settingsSnap.docs[0].data() as PlatformSettingsRecord);
-      }
-      setGpuStatus(gpuRes);
-      setGlobalStorage(storageRes);
-    } catch (err) {
-      console.error('Admin load error:', err);
-    } finally {
-      setLoading(false);
-    }
+      if (!response.ok) throw new Error('Unable to load administrator data.');
+      setData((await response.json()) as AdminData);
+      setGpuStatus(gpu);
+      setGlobalStorage(storage);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : 'Admin data could not be loaded.');
+    } finally { setLoading(false); }
   }, [authReady, user, isAdmin, authFetch]);
 
-  useEffect(() => {
-    let cancelled = false;
-    Promise.resolve().then(() => {
-      if (!cancelled) void loadAdminData();
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [loadAdminData]);
+  useEffect(() => { void loadAdminData(); }, [loadAdminData]);
 
-  if (authReady && !isAdmin) {
-    return (
-      <DashboardShell title="Restricted">
-        <div className="max-w-lg p-6 rounded-xl border border-red-500/30 bg-red-500/10 space-y-2">
-          <div className="flex items-center gap-2 text-red-300 font-medium text-sm">
-            <Shield className="w-4 h-4" />
-            Administrator Access Required
-          </div>
-          <p className="text-xs text-zinc-300">
-            Your account does not hold verified administrator privileges.
-          </p>
-        </div>
-      </DashboardShell>
-    );
+  async function runAction(payload: Record<string, unknown>, message: string) {
+    try { await postAction(payload); setNotice(message); await loadAdminData(); }
+    catch (error) { setNotice(error instanceof Error ? error.message : 'Action failed.'); }
   }
 
-  async function handleToggleUserStatus(target: UserProfile) {
-    const nextStatus = target.status === 'active' ? 'suspended' : 'active';
-    await updateDoc(doc(db, 'users', target.uid), {
-      status: nextStatus,
-      updatedAt: serverTimestamp(),
-    });
-    await logActivity('user_status_changed', 'user', target.uid, `Set ${target.email} to ${nextStatus}`);
-    setNotice(`Updated ${target.email} status to ${nextStatus}.`);
-    await loadAdminData();
-  }
+  const failedJobs = data.jobs.filter((job) => job.status === 'failed');
+  const filteredJobs = data.jobs.filter((job) => jobFilter === 'failed' ? job.status === 'failed' : jobFilter === 'processing' ? ['processing', 'queued'].includes(job.status) : true);
 
-  async function handleAdjustCredits(target: UserProfile, delta: number) {
-    const nextCredits = Math.max(0, (target.creditsRemaining || 0) + delta);
-    await updateDoc(doc(db, 'users', target.uid), {
-      creditsRemaining: nextCredits,
-      creditsTotal: Math.max(target.creditsTotal || 0, nextCredits),
-      updatedAt: serverTimestamp(),
-    });
-    await logActivity(
-      'credits_adjusted',
-      'user',
-      target.uid,
-      `Adjusted ${target.email} credits to ${nextCredits}`
-    );
-    setNotice(`Updated ${target.email} credits to ${nextCredits}.`);
-    await loadAdminData();
-  }
-
-  async function handleRefreshGpuStatus() {
-    const fresh = (await fetch('/api/inference/status').then((r) =>
-      r.json()
-    )) as InferenceServiceStatus;
-    setGpuStatus(fresh);
-    setNotice('Refreshed PersonaLive GPU inference status.');
-  }
-
-  async function handleSyncPlans() {
-    for (const plan of plans) {
-      await setDoc(doc(db, 'plans', plan.id), {
-        ...plan,
-        updatedAt: serverTimestamp(),
-      });
-    }
-    await logActivity('plans_updated', 'plans', 'all', 'Synchronized pricing plans catalog');
-    setNotice('Pricing plans saved to Firestore.');
-    await loadAdminData();
-  }
-
-  async function handleUpdateReportStatus(reportId: string, status: AbuseReportRecord['status']) {
-    await updateDoc(doc(db, 'abuse_reports', reportId), {
-      status,
-      updatedAt: serverTimestamp(),
-    });
-    await logActivity('report_reviewed', 'abuse_report', reportId, `Marked report ${reportId} as ${status}`);
-    setNotice(`Report ${reportId} updated to ${status}.`);
-    await loadAdminData();
-  }
-
-  async function handleSaveSettings(e: React.FormEvent) {
-    e.preventDefault();
-    await setDoc(doc(db, 'platform_settings', 'global'), {
-      ...settings,
-      id: 'global',
-      updatedAt: serverTimestamp(),
-    });
-    await logActivity('settings_updated', 'platform_settings', 'global', 'Updated global platform settings');
-    setNotice('Platform settings saved.');
-    await loadAdminData();
-  }
-
-  const failedJobs = jobs.filter((j) => j.status === 'failed');
-  const filteredJobs = jobs.filter((j) => {
-    if (jobFilter === 'failed') return j.status === 'failed';
-    if (jobFilter === 'processing') return j.status === 'processing' || j.status === 'queued';
-    return true;
-  });
+  if (authReady && !isAdmin) return <DashboardShell title="Restricted"><div className="max-w-lg p-6 rounded-xl border border-red-500/30 bg-red-500/10 space-y-2"><div className="flex items-center gap-2 text-red-300 font-medium text-sm"><Shield className="w-4 h-4" />Administrator Access Required</div><p className="text-xs text-zinc-300">Your account does not hold verified administrator privileges.</p></div></DashboardShell>;
 
   return (
     <DashboardShell title="Admin Console">
       <div className="space-y-8">
-        <div>
-          <h1 className="font-display text-2xl font-semibold text-white">Administrator Console</h1>
-          <p className="text-sm text-zinc-400">
-            Role-restricted operations for users, credits, plans, GPU services, storage, and safety.
-          </p>
-        </div>
-
-        {notice && (
-          <div className="p-3 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-xs text-emerald-300">
-            {notice}
-          </div>
-        )}
-
-        {/* Top System KPIs */}
+        <div><h1 className="font-display text-2xl font-semibold text-white">Administrator Console</h1><p className="text-sm text-zinc-400">Role-restricted operations for users, credits, plans, inference, storage and safety.</p></div>
+        {notice && <div className="p-3 rounded-lg bg-white/5 border border-white/10 text-xs text-zinc-200">{notice}</div>}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-          <div className="p-5 rounded-xl border border-white/10 bg-[#11131C] space-y-1">
-            <div className="flex items-center gap-2 text-xs text-zinc-400">
-              <Users className="w-3.5 h-3.5" /> Registered Users
-            </div>
-            <p className="font-mono tabular-nums text-2xl font-semibold text-white">
-              {loading ? '—' : users.length}
-            </p>
-          </div>
-          <div className="p-5 rounded-xl border border-white/10 bg-[#11131C] space-y-1">
-            <div className="flex items-center gap-2 text-xs text-zinc-400">
-              <Activity className="w-3.5 h-3.5" /> Jobs / Failures
-            </div>
-            <p className="font-mono tabular-nums text-2xl font-semibold text-white">
-              {loading ? '—' : `${jobs.length} / ${failedJobs.length}`}
-            </p>
-          </div>
-          <div className="p-5 rounded-xl border border-white/10 bg-[#11131C] space-y-1">
-            <div className="flex items-center justify-between text-xs text-zinc-400">
-              <span className="inline-flex items-center gap-1.5">
-                <Cpu className="w-3.5 h-3.5" /> GPU Worker
-              </span>
-              <button
-                type="button"
-                aria-label="Refresh GPU health"
-                onClick={() => void handleRefreshGpuStatus()}
-                className="text-zinc-400 hover:text-white"
-              >
-                <RefreshCw className="w-3 h-3" />
-              </button>
-            </div>
-            <p className="text-sm font-medium text-white pt-1">
-              {gpuStatus?.configured && gpuStatus?.reachable
-                ? gpuStatus.gpuName || 'Connected'
-                : 'Not Configured'}
-            </p>
-          </div>
-          <div className="p-5 rounded-xl border border-white/10 bg-[#11131C] space-y-1">
-            <div className="flex items-center gap-2 text-xs text-zinc-400">
-              <HardDrive className="w-3.5 h-3.5" /> Media Storage
-            </div>
-            <p className="font-mono tabular-nums text-xl font-semibold text-white pt-0.5">
-              {globalStorage ? `${formatBytes(globalStorage.totalBytes)} (${globalStorage.fileCount})` : '—'}
-            </p>
-          </div>
+          <Metric icon={<Users className="w-3.5 h-3.5" />} label="Registered Users" value={loading ? '—' : String(data.users.length)} />
+          <Metric icon={<Activity className="w-3.5 h-3.5" />} label="Jobs / Failures" value={loading ? '—' : `${data.jobs.length} / ${failedJobs.length}`} />
+          <div className="p-5 rounded-xl border border-white/10 bg-[#11131C] space-y-1"><div className="flex items-center justify-between text-xs text-zinc-400"><span className="inline-flex items-center gap-1.5"><Cpu className="w-3.5 h-3.5" />Inference service</span><button type="button" onClick={() => void fetch('/api/inference/status').then(r => r.json()).then(setGpuStatus)}><RefreshCw className="w-3 h-3" /></button></div><p className="text-sm font-medium text-white">{gpuStatus?.reachable ? gpuStatus.gpuName || 'Connected' : 'Not connected'}</p></div>
+          <div className="p-5 rounded-xl border border-white/10 bg-[#11131C] space-y-1"><div className="flex items-center gap-2 text-xs text-zinc-400"><HardDrive className="w-3.5 h-3.5" />Media Storage</div><p className="font-mono text-xl text-white">{globalStorage ? `${formatBytes(globalStorage.totalBytes)} (${globalStorage.fileCount})` : '—'}</p></div>
         </div>
-
-        {/* Users & Credits */}
-        <div className="rounded-xl border border-white/10 bg-[#11131C] overflow-hidden">
-          <div className="px-5 py-4 border-b border-white/10">
-            <h2 className="font-display text-base font-semibold text-white">
-              Users, Subscriptions &amp; Credits
-            </h2>
-          </div>
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="border-b border-white/10 text-zinc-400">
-                <tr>
-                  <th className="py-3 px-4 font-medium">User</th>
-                  <th className="py-3 px-4 font-medium">Role</th>
-                  <th className="py-3 px-4 font-medium">Plan</th>
-                  <th className="py-3 px-4 font-medium">Status</th>
-                  <th className="py-3 px-4 font-medium text-right">Credits</th>
-                  <th className="py-3 px-4 font-medium text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-white/10">
-                {users.map((u) => (
-                  <tr key={u.uid}>
-                    <td className="py-3 px-4">
-                      <p className="text-white font-medium">{u.displayName}</p>
-                      <p className="text-zinc-500">{u.email}</p>
-                    </td>
-                    <td className="py-3 px-4 capitalize text-zinc-300">{u.role}</td>
-                    <td className="py-3 px-4 capitalize text-zinc-300">{u.planId}</td>
-                    <td className="py-3 px-4 capitalize text-zinc-300">{u.status}</td>
-                    <td className="py-3 px-4 text-right font-mono tabular-nums text-white">
-                      {u.creditsRemaining}
-                    </td>
-                    <td className="py-3 px-4 text-right space-x-2 whitespace-nowrap">
-                      <button
-                        type="button"
-                        onClick={() => void handleAdjustCredits(u, 50)}
-                        className="px-2.5 py-1 bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-300 rounded"
-                      >
-                        +50 Credits
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void handleAdjustCredits(u, -25)}
-                        className="px-2.5 py-1 border border-white/15 hover:bg-white/5 text-zinc-300 rounded"
-                      >
-                        -25
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void handleToggleUserStatus(u)}
-                        className="px-2.5 py-1 border border-white/15 hover:bg-white/5 text-zinc-200 rounded"
-                      >
-                        {u.status === 'active' ? 'Suspend' : 'Activate'}
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+        <section className="rounded-xl border border-white/10 bg-[#11131C] overflow-hidden">
+          <h2 className="px-5 py-4 border-b border-white/10 font-semibold text-white">Users, subscriptions and credits</h2>
+          <div className="overflow-x-auto"><table className="w-full text-left text-xs"><thead className="text-zinc-400"><tr>{['User','Role','Plan','Status','Credits','Actions'].map(x => <th key={x} className="p-3">{x}</th>)}</tr></thead><tbody className="divide-y divide-white/10">{data.users.map((u) => <tr key={u.uid}><td className="p-3"><p className="text-white">{u.displayName}</p><p className="text-zinc-500">{u.email}</p></td><td className="p-3">{u.role}</td><td className="p-3">{u.planId}</td><td className="p-3">{u.status}</td><td className="p-3">{u.creditsRemaining}</td><td className="p-3 whitespace-nowrap space-x-2"><button className="text-indigo-300" onClick={() => void runAction({action:'adjustCredits',userId:u.uid,delta:50},'Added 50 credits.')}>+50</button><button className="text-zinc-300" onClick={() => void runAction({action:'adjustCredits',userId:u.uid,delta:-25},'Removed 25 credits.')}>-25</button><button className="text-amber-300" onClick={() => void runAction({action:'updateUserStatus',userId:u.uid,status:u.status === 'active' ? 'suspended' : 'active'},'User status updated.')}>{u.status === 'active' ? 'Suspend' : 'Activate'}</button></td></tr>)}</tbody></table></div>
+        </section>
+        <section className="rounded-xl border border-white/10 bg-[#11131C] overflow-hidden">
+          <div className="p-4 border-b border-white/10 flex items-center justify-between"><h2 className="font-semibold text-white">Animation jobs</h2><select className="bg-[#09090D] border border-white/10 rounded p-2 text-xs" value={jobFilter} onChange={e => setJobFilter(e.target.value as typeof jobFilter)}><option value="all">All</option><option value="processing">Processing</option><option value="failed">Failed</option></select></div>
+          <div className="overflow-x-auto"><table className="w-full text-xs text-left"><thead className="text-zinc-400"><tr><th className="p-3">Job</th><th className="p-3">Owner</th><th className="p-3">Type</th><th className="p-3">Status</th><th className="p-3">Error</th><th className="p-3">Progress</th></tr></thead><tbody className="divide-y divide-white/10">{filteredJobs.map(j => <tr key={j.id}><td className="p-3 font-mono">{j.id}</td><td className="p-3 font-mono">{j.ownerId}</td><td className="p-3">{j.jobType}</td><td className="p-3">{j.status}</td><td className="p-3 text-red-300">{j.errorMessage || '—'}</td><td className="p-3">{j.progress}%</td></tr>)}</tbody></table></div>
+        </section>
+        <div className="grid lg:grid-cols-2 gap-6">
+          <section className="p-5 rounded-xl border border-white/10 bg-[#11131C] space-y-3"><div className="flex justify-between"><h2 className="font-semibold text-white">Pricing plans</h2><button className="text-xs bg-indigo-600 px-3 py-2 rounded" onClick={() => void runAction({action:'savePlans',plans:data.plans},'Pricing plans saved to Neon.')}>Save plans</button></div>{data.plans.map((p,i)=><div key={p.id} className="grid grid-cols-4 gap-2 items-center text-xs"><span className="text-white">{p.name}</span><input className="min-w-0 bg-[#09090D] border border-white/10 p-2 rounded" type="number" value={p.monthlyPriceUsd} onChange={e=>setData(d=>({...d,plans:d.plans.map((x,n)=>n===i?{...x,monthlyPriceUsd:Number(e.target.value)}:x)}))}/><input className="min-w-0 bg-[#09090D] border border-white/10 p-2 rounded" type="number" value={p.annualPriceUsd} onChange={e=>setData(d=>({...d,plans:d.plans.map((x,n)=>n===i?{...x,annualPriceUsd:Number(e.target.value)}:x)}))}/><span className="text-zinc-400">USD / month</span></div>)}</section>
+          <section className="p-5 rounded-xl border border-white/10 bg-[#11131C] space-y-3"><h2 className="font-semibold text-white">Platform settings</h2><label className="flex gap-2 text-xs"><input type="checkbox" checked={data.settings.maintenanceMode} onChange={e=>setData(d=>({...d,settings:{...d.settings,maintenanceMode:e.target.checked}}))}/>Maintenance mode</label><label className="flex gap-2 text-xs"><input type="checkbox" checked={data.settings.allowNewRegistrations} onChange={e=>setData(d=>({...d,settings:{...d.settings,allowNewRegistrations:e.target.checked}}))}/>Allow new registrations</label><div className="grid grid-cols-3 gap-2">{(['defaultTrialCredits','maxUploadMb','retentionDays'] as const).map(k=><label key={k} className="text-xs text-zinc-400">{k}<input type="number" className="w-full bg-[#09090D] border border-white/10 p-2 rounded text-white" value={data.settings[k]} onChange={e=>setData(d=>({...d,settings:{...d.settings,[k]:Number(e.target.value)}}))}/></label>)}</div><button className="bg-indigo-600 px-3 py-2 rounded text-xs" onClick={()=>void runAction({action:'saveSettings',settings:data.settings},'Platform settings saved to Neon.')}>Save settings</button></section>
         </div>
-
-        {/* Animation Jobs & Processing Failures Monitor */}
-        <div className="rounded-xl border border-white/10 bg-[#11131C] overflow-hidden">
-          <div className="px-5 py-4 border-b border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <h2 className="font-display text-base font-semibold text-white">
-              Animation Jobs &amp; Processing Failures
-            </h2>
-            <div className="inline-flex items-center p-1 rounded-lg bg-[#09090D] border border-white/10">
-              {(['all', 'processing', 'failed'] as const).map((tab) => (
-                <button
-                  key={tab}
-                  type="button"
-                  onClick={() => setJobFilter(tab)}
-                  className={`px-3 py-1 text-xs rounded capitalize ${
-                    jobFilter === tab ? 'bg-indigo-600 text-white' : 'text-zinc-400 hover:text-white'
-                  }`}
-                >
-                  {tab}
-                </button>
-              ))}
-            </div>
-          </div>
-          {filteredJobs.length === 0 ? (
-            <div className="p-8 text-center text-xs text-zinc-400">
-              No animation jobs match the selected filter.
-            </div>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="border-b border-white/10 text-zinc-400">
-                  <tr>
-                    <th className="py-3 px-4 font-medium">Job ID</th>
-                    <th className="py-3 px-4 font-medium">Owner UID</th>
-                    <th className="py-3 px-4 font-medium">Type</th>
-                    <th className="py-3 px-4 font-medium">Status</th>
-                    <th className="py-3 px-4 font-medium">Error</th>
-                    <th className="py-3 px-4 font-medium text-right">Progress</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-white/10">
-                  {filteredJobs.map((job) => (
-                    <tr key={job.id}>
-                      <td className="py-3 px-4 font-mono text-zinc-200">{job.id}</td>
-                      <td className="py-3 px-4 font-mono text-zinc-400">{job.ownerId}</td>
-                      <td className="py-3 px-4 text-zinc-300">{job.jobType}</td>
-                      <td className="py-3 px-4 capitalize text-zinc-200">{job.status}</td>
-                      <td className="py-3 px-4 text-red-300">{job.errorMessage || '—'}</td>
-                      <td className="py-3 px-4 text-right font-mono tabular-nums text-zinc-200">
-                        {job.progress}%
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
-
-        {/* Pricing Plans & Platform Settings */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          <div className="p-6 rounded-xl border border-white/10 bg-[#11131C] space-y-4">
-            <div className="flex items-center justify-between">
-              <h2 className="font-display text-base font-semibold text-white">
-                Manage Pricing Plans
-              </h2>
-              <button
-                type="button"
-                onClick={() => void handleSyncPlans()}
-                className="px-3 py-1.5 text-xs font-medium bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg"
-              >
-                Save Plans
-              </button>
-            </div>
-            <div className="space-y-3">
-              {plans.map((p, idx) => (
-                <div
-                  key={p.id}
-                  className="p-3 rounded-lg bg-[#09090D] border border-white/10 space-y-2 text-xs"
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="font-medium text-white">{p.name}</span>
-                    <span className="font-mono text-zinc-400">Max {p.maxFps} FPS</span>
-                  </div>
-                  <div className="grid grid-cols-3 gap-2">
-                    <label className="space-y-1">
-                      <span className="text-[11px] text-zinc-500">Monthly $</span>
-                      <input
-                        type="number"
-                        value={p.monthlyPriceUsd}
-                        onChange={(e) => {
-                          const next = [...plans];
-                          next[idx] = { ...p, monthlyPriceUsd: Number(e.target.value) };
-                          setPlans(next);
-                        }}
-                        className="w-full px-2 py-1 rounded bg-[#11131C] border border-white/10 text-white font-mono"
-                      />
-                    </label>
-                    <label className="space-y-1">
-                      <span className="text-[11px] text-zinc-500">Annual $</span>
-                      <input
-                        type="number"
-                        value={p.annualPriceUsd}
-                        onChange={(e) => {
-                          const next = [...plans];
-                          next[idx] = { ...p, annualPriceUsd: Number(e.target.value) };
-                          setPlans(next);
-                        }}
-                        className="w-full px-2 py-1 rounded bg-[#11131C] border border-white/10 text-white font-mono"
-                      />
-                    </label>
-                    <label className="space-y-1">
-                      <span className="text-[11px] text-zinc-500">Credits/mo</span>
-                      <input
-                        type="number"
-                        value={p.monthlyCredits}
-                        onChange={(e) => {
-                          const next = [...plans];
-                          next[idx] = { ...p, monthlyCredits: Number(e.target.value) };
-                          setPlans(next);
-                        }}
-                        className="w-full px-2 py-1 rounded bg-[#11131C] border border-white/10 text-white font-mono"
-                      />
-                    </label>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          <form
-            onSubmit={handleSaveSettings}
-            className="p-6 rounded-xl border border-white/10 bg-[#11131C] space-y-4"
-          >
-            <h2 className="font-display text-base font-semibold text-white">Platform Settings</h2>
-            <div className="grid grid-cols-2 gap-4 text-xs">
-              <label className="flex items-center gap-2 text-zinc-300">
-                <input
-                  type="checkbox"
-                  checked={settings.maintenanceMode}
-                  onChange={(e) => setSettings({ ...settings, maintenanceMode: e.target.checked })}
-                />
-                Maintenance Mode
-              </label>
-              <label className="flex items-center gap-2 text-zinc-300">
-                <input
-                  type="checkbox"
-                  checked={settings.allowNewRegistrations}
-                  onChange={(e) =>
-                    setSettings({ ...settings, allowNewRegistrations: e.target.checked })
-                  }
-                />
-                Allow Registrations
-              </label>
-              <div className="space-y-1">
-                <span className="text-zinc-400">Default Trial Credits</span>
-                <input
-                  type="number"
-                  value={settings.defaultTrialCredits}
-                  onChange={(e) =>
-                    setSettings({ ...settings, defaultTrialCredits: Number(e.target.value) })
-                  }
-                  className="w-full px-3 py-1.5 rounded bg-[#09090D] border border-white/10 text-white font-mono"
-                />
-              </div>
-              <div className="space-y-1">
-                <span className="text-zinc-400">Max Upload (MB)</span>
-                <input
-                  type="number"
-                  value={settings.maxUploadMb}
-                  onChange={(e) =>
-                    setSettings({ ...settings, maxUploadMb: Number(e.target.value) })
-                  }
-                  className="w-full px-3 py-1.5 rounded bg-[#09090D] border border-white/10 text-white font-mono"
-                />
-              </div>
-              <div className="space-y-1">
-                <span className="text-zinc-400">Retention Window (Days)</span>
-                <input
-                  type="number"
-                  value={settings.retentionDays}
-                  onChange={(e) =>
-                    setSettings({ ...settings, retentionDays: Number(e.target.value) })
-                  }
-                  className="w-full px-3 py-1.5 rounded bg-[#09090D] border border-white/10 text-white font-mono"
-                />
-              </div>
-            </div>
-            <button
-              type="submit"
-              className="px-4 py-2 text-xs font-medium bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg"
-            >
-              Save Settings
-            </button>
-          </form>
-        </div>
-
-        {/* Abuse Reports & System Activity */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          <div className="p-6 rounded-xl border border-white/10 bg-[#11131C] space-y-4">
-            <div className="flex items-center gap-2">
-              <ShieldAlert className="w-4 h-4 text-amber-400" />
-              <h2 className="font-display text-base font-semibold text-white">Abuse Reports</h2>
-            </div>
-            {reports.length === 0 ? (
-              <p className="text-xs text-zinc-400">No abuse reports submitted.</p>
-            ) : (
-              <div className="space-y-3">
-                {reports.map((rep) => (
-                  <div
-                    key={rep.id}
-                    className="p-3 rounded-lg bg-[#09090D] border border-white/10 space-y-2 text-xs"
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="font-medium text-white">{rep.reason}</span>
-                      <span className="capitalize text-amber-300">{rep.status}</span>
-                    </div>
-                    <p className="text-zinc-400">{rep.details}</p>
-                    <div className="flex gap-2">
-                      <button
-                        type="button"
-                        onClick={() => void handleUpdateReportStatus(rep.id, 'reviewing')}
-                        className="px-2.5 py-1 bg-amber-500/20 text-amber-300 rounded"
-                      >
-                        Reviewing
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void handleUpdateReportStatus(rep.id, 'resolved')}
-                        className="px-2.5 py-1 bg-emerald-500/20 text-emerald-300 rounded"
-                      >
-                        Resolve
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void handleUpdateReportStatus(rep.id, 'dismissed')}
-                        className="px-2.5 py-1 bg-white/10 text-zinc-300 rounded"
-                      >
-                        Dismiss
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-
-          <div className="p-6 rounded-xl border border-white/10 bg-[#11131C] space-y-4">
-            <h2 className="font-display text-base font-semibold text-white">
-              System Activity &amp; Inquiries
-            </h2>
-            <div className="space-y-2 text-xs">
-              {activities.length === 0 && inquiries.length === 0 && (
-                <p className="text-zinc-400">No activity events or inquiries yet.</p>
-              )}
-              {activities.slice(0, 6).map((act) => (
-                <div key={act.id} className="p-2.5 rounded bg-[#09090D] border border-white/10">
-                  <span className="font-mono text-indigo-400">{act.action}</span>
-                  <span className="mx-2 text-zinc-600">·</span>
-                  <span className="text-zinc-300">{act.summary}</span>
-                </div>
-              ))}
-              {inquiries.slice(0, 4).map((inq) => (
-                <div key={inq.id} className="p-2.5 rounded bg-[#09090D] border border-white/10">
-                  <p className="text-white font-medium">{inq.subject}</p>
-                  <p className="text-zinc-400">
-                    {inq.name} ({inq.email}) — {inq.message}
-                  </p>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
+        <section className="p-5 rounded-xl border border-white/10 bg-[#11131C] space-y-3"><h2 className="font-semibold text-white">Safety reports</h2>{data.reports.length===0?<p className="text-xs text-zinc-400">No reports recorded.</p>:data.reports.map(r=><div key={r.id} className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 py-2 text-xs"><span className="text-zinc-200">{r.reason} · {r.status}</span><select value={r.status} className="bg-[#09090D] border border-white/10 p-2 rounded" onChange={e=>void runAction({action:'updateReportStatus',reportId:r.id,status:e.target.value},'Report updated.')}><option>open</option><option>reviewing</option><option>resolved</option><option>dismissed</option></select></div>)}</section>
       </div>
     </DashboardShell>
   );
+}
+
+function Metric({ icon, label, value }: { icon: React.ReactNode; label: string; value: string }) {
+  return <div className="p-5 rounded-xl border border-white/10 bg-[#11131C] space-y-1"><div className="flex items-center gap-2 text-xs text-zinc-400">{icon}{label}</div><p className="font-mono text-2xl text-white">{value}</p></div>;
 }
