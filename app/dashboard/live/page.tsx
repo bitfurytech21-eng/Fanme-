@@ -1,9 +1,9 @@
 'use client';
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { addDoc, collection, doc, getDoc, onSnapshot, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
+import { addDoc, collection, doc, getDoc, onSnapshot, serverTimestamp, setDoc, updateDoc } from '@/lib/neon-store';
 import { AlertCircle, Camera, CameraOff, Link2, Mic, MicOff, Phone, PhoneOff, Share2, Video } from 'lucide-react';
-import { db } from '@/lib/firebase';
+import { db } from '@/lib/neon-store';
 import { useAuth } from '@/components/auth-provider';
 import { DashboardShell } from '@/components/dashboard-shell';
 
