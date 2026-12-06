@@ -18,7 +18,7 @@ import {
 import { Edit3, FolderPlus, Search, Trash2 } from 'lucide-react';
 import { db } from '@/lib/neon-store';
 import { generateSafeId } from '@/lib/plans';
-import { OperationType, handleFirestoreError } from '@/lib/neon-store';
+import { OperationType, handleStoreError } from '@/lib/neon-store';
 import { useAuth } from '@/components/auth-provider';
 import { DashboardShell } from '@/components/dashboard-shell';
 import type { MediaAssetRecord, ProjectRecord } from '@/lib/types';
@@ -44,7 +44,7 @@ export default function ProjectsPage() {
           where('ownerId', '==', user.uid),
           limit(50)
         )
-      ).catch((err) => handleFirestoreError(err, OperationType.LIST, 'projects'));
+      ).catch((err) => handleStoreError(err, OperationType.LIST, 'projects'));
       const toMs = (t: unknown) =>
         t && typeof t === 'object' && 'toMillis' in t && typeof (t as { toMillis: () => number }).toMillis === 'function'
           ? (t as { toMillis: () => number }).toMillis()
