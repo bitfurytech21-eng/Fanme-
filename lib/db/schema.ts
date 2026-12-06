@@ -1,4 +1,4 @@
-import { boolean, integer, pgTable, text, timestamp, index } from "drizzle-orm/pg-core";
+import { boolean, integer, jsonb, pgTable, text, timestamp, index } from "drizzle-orm/pg-core";
 
 export const user = pgTable("user", {
   id: text("id").primaryKey(),
@@ -71,6 +71,7 @@ export const project = pgTable("projects", {
   status: text("status").notNull().default("draft"),
   referenceAssetId: text("reference_asset_id"),
   referenceFused: boolean("reference_fused").notNull().default(false),
+  fusedAt: timestamp("fused_at"),
   drivingAssetId: text("driving_asset_id"),
   outputAssetId: text("output_asset_id"),
   latestJobId: text("latest_job_id"),
@@ -86,6 +87,8 @@ export const mediaAsset = pgTable("media_assets", {
   filename: text("filename").notNull(),
   mimeType: text("mime_type").notNull(),
   sizeBytes: integer("size_bytes").notNull(),
+  width: integer("width"),
+  height: integer("height"),
   consentConfirmed: boolean("consent_confirmed").notNull().default(false),
   storageKey: text("storage_key").notNull(),
   createdAt: timestamp("created_at").notNull().defaultNow(),
@@ -99,6 +102,10 @@ export const animationJob = pgTable("animation_jobs", {
   status: text("status").notNull().default("queued"),
   progress: integer("progress").notNull().default(0),
   creditsUsed: integer("credits_used").notNull().default(0),
+  fps: integer("fps"),
+  resolution: text("resolution"),
+  motionScale: integer("motion_scale"),
+  outputAssetId: text("output_asset_id"),
   errorMessage: text("error_message"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
@@ -167,3 +174,22 @@ export const systemActivity = pgTable("system_activity", {
   summary: text("summary").notNull(),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
+
+export const call = pgTable("calls", {
+  id: text("id").primaryKey(),
+  callerId: text("caller_id").notNull().references(() => user.id, { onDelete: "cascade" }),
+  calleeId: text("callee_id"),
+  state: text("state").notNull().default("ringing"),
+  offer: jsonb("offer"),
+  answer: jsonb("answer"),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+}, (t) => [index("calls_caller_idx").on(t.callerId), index("calls_callee_idx").on(t.calleeId)]);
+
+export const callIceCandidate = pgTable("call_ice_candidates", {
+  id: text("id").primaryKey(),
+  callId: text("call_id").notNull().references(() => call.id, { onDelete: "cascade" }),
+  participantRole: text("participant_role").notNull(),
+  candidate: jsonb("candidate").notNull(),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+}, (t) => [index("call_ice_candidates_call_idx").on(t.callId)]);
