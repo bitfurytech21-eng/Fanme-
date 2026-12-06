@@ -6,7 +6,7 @@ import { collection, getDocs, limit, query, where } from '@/lib/neon-store';
 import { ArrowRight, Cpu, CreditCard, Film, FolderKanban, Radio, Upload } from 'lucide-react';
 import { db } from '@/lib/neon-store';
 import { formatBytes } from '@/lib/plans';
-import { OperationType, handleFirestoreError } from '@/lib/neon-store';
+import { OperationType, handleStoreError } from '@/lib/neon-store';
 import { useAuth } from '@/components/auth-provider';
 import { DashboardShell } from '@/components/dashboard-shell';
 import { SecureMedia } from '@/components/secure-media';
@@ -47,9 +47,9 @@ export default function DashboardOverviewPage() {
         );
 
         const [projSnap, jobsSnap, mediaSnap, statusRes] = await Promise.all([
-          getDocs(projQuery).catch((err) => handleFirestoreError(err, OperationType.LIST, 'projects')),
-          getDocs(jobsQuery).catch((err) => handleFirestoreError(err, OperationType.LIST, 'jobs')),
-          getDocs(mediaQuery).catch((err) => handleFirestoreError(err, OperationType.LIST, 'media_assets')),
+          getDocs(projQuery).catch((err) => handleStoreError(err, OperationType.LIST, 'projects')),
+          getDocs(jobsQuery).catch((err) => handleStoreError(err, OperationType.LIST, 'jobs')),
+          getDocs(mediaQuery).catch((err) => handleStoreError(err, OperationType.LIST, 'media_assets')),
           fetch('/api/inference/status').then((r) => r.json() as Promise<InferenceServiceStatus>),
         ]);
 
