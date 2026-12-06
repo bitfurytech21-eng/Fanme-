@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { verifyBearerToken } from '@/lib/firebase-admin';
+import { verifyBearerToken } from '@/lib/auth-server';
 import { DEFAULT_PRICING_PLANS } from '@/lib/plans';
 
 export async function POST(req: Request) {
