@@ -1,4 +1,4 @@
-import { boolean, integer, jsonb, pgTable, text, timestamp, index } from "drizzle-orm/pg-core";
+import { boolean, integer, jsonb, pgTable, real, text, timestamp, index } from "drizzle-orm/pg-core";
 
 export const user = pgTable("user", {
   id: text("id").primaryKey(),
@@ -104,7 +104,7 @@ export const animationJob = pgTable("animation_jobs", {
   creditsUsed: integer("credits_used").notNull().default(0),
   fps: integer("fps"),
   resolution: text("resolution"),
-  motionScale: integer("motion_scale"),
+  motionScale: real("motion_scale"),
   outputAssetId: text("output_asset_id"),
   errorMessage: text("error_message"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
