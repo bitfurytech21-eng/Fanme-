@@ -2,11 +2,11 @@
 
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { collection, getDocs, limit, query, where } from 'firebase/firestore';
+import { collection, getDocs, limit, query, where } from '@/lib/neon-store';
 import { ArrowRight, Cpu, CreditCard, Film, FolderKanban, Radio, Upload } from 'lucide-react';
-import { db } from '@/lib/firebase';
+import { db } from '@/lib/neon-store';
 import { formatBytes } from '@/lib/plans';
-import { OperationType, handleFirestoreError } from '@/lib/firestore-errors';
+import { OperationType, handleFirestoreError } from '@/lib/neon-store';
 import { useAuth } from '@/components/auth-provider';
 import { DashboardShell } from '@/components/dashboard-shell';
 import { SecureMedia } from '@/components/secure-media';
